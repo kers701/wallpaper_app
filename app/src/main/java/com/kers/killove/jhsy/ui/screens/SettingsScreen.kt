@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -330,11 +329,8 @@ fun SettingsScreen(
     var newPin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            if (settings.pinEnabled) vm.lockNow()
-        }
-    }
+    // 注意：这里原先是「离开设置页就 lockNow()」，会导致从「设置」进入「云同步」时
+    // 刚解锁的状态立刻被清掉，云同步的令牌/仓库永远打不开。现在改为临时解锁 5 分钟后自动锁定。
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 顶部固定：左搜索 右保存（同款圆角描边，美化一致）
@@ -1663,7 +1659,7 @@ fun SettingsScreen(
         ) {
         Text(
             if (settings.pinEnabled) {
-                if (unlocked) "状态：已解锁（敏感项可见）" else "状态：已锁定（密钥/关键词/兜底 API 已隐藏）"
+                if (unlocked) "状态：已临时解锁（敏感项与云同步凭证可见，5 分钟后自动重新锁定）" else "状态：已锁定（密钥/关键词/兜底 API / 云同步凭证已隐藏）"
             } else {
                 "状态：未启用应用锁"
             },
@@ -1786,7 +1782,7 @@ fun SettingsScreen(
                 else "可无 PIN 直接开启；开启后解锁优先指纹，有 PIN 时作备用",
                 style = MaterialTheme.typography.bodySmall
             )
-            Text("凭证仅存哈希；进程重启后需重新解锁", style = MaterialTheme.typography.bodySmall)
+            Text("凭证仅存哈希；临时解锁 5 分钟后自动重新锁定，进程重启后需重新解锁", style = MaterialTheme.typography.bodySmall)
         }
 
         }
@@ -1902,7 +1898,7 @@ fun SettingsScreen(
             title = { Text("临时解锁") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("解锁后可查看/编辑敏感配置，离开本页将重新锁定")
+                    Text("解锁后可查看/编辑敏感配置（含云同步令牌、仓库），5 分钟后自动重新锁定，也可点「立即锁定」")
                     val bioOk = settings.biometricUnlockEnabled && BiometricUnlock.canAuthenticate(context)
                     if (bioOk) {
                         ThemeButton(
@@ -2149,7 +2145,7 @@ private fun LockedField(label: String, onRequestUnlock: () -> Unit = {}) {
             maxLines = 4
         )
         Text(
-            "点击输入 PIN 临时解锁；离开本页后自动重新锁定",
+            "点击输入 PIN 临时解锁；解锁 5 分钟内有效，到期或点「立即锁定」后重新锁定",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )

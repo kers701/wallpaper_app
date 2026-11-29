@@ -365,6 +365,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _pinMessage = MutableStateFlow<String?>(null)
     val pinMessage: StateFlow<String?> = _pinMessage.asStateFlow()
 
+    /** 临时解锁有效期（毫秒）：到期自动重新锁定 */
+    private val tempUnlockMs = 5 * 60 * 1000L
+    private var autoLockJob: Job? = null
+
     enum class ServiceStatus { Running, Stopped, Abnormal }
 
     private val _serviceStatus = MutableStateFlow(ServiceStatus.Stopped)
@@ -391,11 +395,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _onboardingDone.value = true
     }
 
-    /** 敏感字段是否可见：密钥 / 关键词 / 兜底 API */
+    /** 敏感字段是否可见：密钥 / 关键词 / 兜底 API / 云同步凭证 */
     fun keysVisible(s: AppSettings = settings.value): Boolean {
         if (!s.pinEnabled) return true
         // 启用应用锁（PIN 和/或仅生物识别）后：未解锁则隐藏
         return _unlocked.value
+    }
+
+    /** 标记为已解锁并启动/续期「临时解锁」计时；到期自动重新锁定 */
+    private fun markUnlocked(message: String) {
+        _unlocked.value = true
+        _pinMessage.value = message
+        autoLockJob?.cancel()
+        autoLockJob = viewModelScope.launch {
+            delay(tempUnlockMs)
+            if (_unlocked.value) {
+                _unlocked.value = false
+                _pinMessage.value = "临时解锁已到期，已重新锁定"
+            }
+        }
     }
 
     fun saveSettings(s: AppSettings) {
@@ -960,8 +978,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun unlock(pin: String) {
         val s = settings.value
         if (!s.pinEnabled) {
-            _unlocked.value = true
-            _pinMessage.value = null
+            markUnlocked("已解锁")
             return
         }
         if (s.pinHash.isBlank()) {
@@ -969,8 +986,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (PinSecurity.verify(pin, s.pinHash)) {
-            _unlocked.value = true
-            _pinMessage.value = "已解锁"
+            markUnlocked("已解锁")
             setStatus("PIN 解锁成功", popup = true)
         } else {
             _pinMessage.value = "PIN 错误"
@@ -983,12 +999,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _pinMessage.value = "未开启生物识别解锁"
             return
         }
-        _unlocked.value = true
-        _pinMessage.value = "已解锁"
+        markUnlocked("已解锁")
         setStatus("生物识别解锁成功", popup = true)
     }
 
     fun lockNow() {
+        autoLockJob?.cancel()
+        autoLockJob = null
         _unlocked.value = false
         _pinMessage.value = "已锁定"
         setStatus("已锁定，密钥/关键词/兜底 API 已隐藏", popup = false)
@@ -1015,8 +1032,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     patternHash = ""
                 )
                 settingsRepo.save(next)
-                _unlocked.value = true
-                _pinMessage.value = "PIN 已设置"
+                markUnlocked("PIN 已设置")
                 setStatus("PIN 已启用", popup = true)
             } else {
                 if (settings.value.pinEnabled && !_unlocked.value) {
@@ -1030,8 +1046,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     biometricUnlockEnabled = false
                 )
                 settingsRepo.save(next)
-                _unlocked.value = true
-                _pinMessage.value = "应用锁已关闭"
+                markUnlocked("应用锁已关闭")
                 setStatus("应用锁已关闭", popup = true)
             }
         }
@@ -1053,12 +1068,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         patternHash = ""
                     )
                 )
-                _unlocked.value = true
-                _pinMessage.value = if (s.pinHash.isBlank()) {
-                    "已开启仅生物识别应用锁（未设 PIN）"
-                } else {
-                    "已开启生物识别解锁"
-                }
+                markUnlocked(
+                    if (s.pinHash.isBlank()) "已开启仅生物识别应用锁（未设 PIN）"
+                    else "已开启生物识别解锁"
+                )
                 setStatus("生物识别解锁已开启", popup = true)
             } else {
                 if (s.pinEnabled && !_unlocked.value) {
