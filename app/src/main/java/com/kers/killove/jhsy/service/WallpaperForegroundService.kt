@@ -23,6 +23,7 @@ import com.kers.killove.jhsy.data.wallpaper.SystemWallpaperSetter
 import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
+import com.kers.killove.jhsy.util.KeywordZhCacheStore
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
 import com.kers.killove.jhsy.util.DestinyHelper
 import com.kers.killove.jhsy.util.DataSaverBudget
@@ -854,26 +855,27 @@ private suspend fun handleAddAvoidHere() {
         }
     }
 
-    /** 正常运行正文：状态 English(中文) + 下次桌面/锁屏用词（未开壁纸隔离只显示一行） */
+    /** 正常运行正文：只显示下次用词「关键词(翻译)」；开启壁纸隔离时桌面一行、锁屏一行 */
     private fun buildNormalRunningText(s: AppSettings): String {
-        val sb = StringBuilder("Running · Auto change on (运行中 · 自动更换已开启)")
         val snap = runCatching { ProcessBridgePrefs.readJumpKeywords(this) }.getOrNull()
         val list = snap?.keywords?.takeIf { it.isNotEmpty() } ?: s.jumpKeywords
-        if (list.isNotEmpty()) {
-            val n = list.size
-            val idx = ((snap?.index ?: 0).mod(n))
-            val home = list[idx]
-            if (home.isNotBlank()) {
-                sb.append("\nNext desktop word: ").append(home).append(" (下次桌面用词)")
-            }
-            if (s.isolateHomeLock && n > 1) {
-                val lock = list[(idx + 1).mod(n)]
-                if (lock.isNotBlank()) {
-                    sb.append("\nNext lock screen word: ").append(lock).append(" (下次锁屏用词)")
-                }
-            }
+        if (list.isEmpty()) return "Running · Auto change on (运行中 · 自动更换已开启)"
+        val zhMap = runCatching { KeywordZhCacheStore.load(this).map }.getOrDefault(emptyMap())
+        fun fmt(word: String): String {
+            val zh = zhMap[word]?.trim().orEmpty()
+            return if (zh.isNotEmpty()) "$word($zh)" else word
         }
-        return sb.toString()
+        val n = list.size
+        val idx = (snap?.index ?: 0).mod(n)
+        val home = list[idx].trim()
+        val lines = mutableListOf<String>()
+        if (home.isNotEmpty()) lines += fmt(home)
+        if (s.isolateHomeLock && n > 1) {
+            val lock = list[(idx + 1).mod(n)].trim()
+            if (lock.isNotEmpty()) lines += fmt(lock)
+        }
+        return if (lines.isEmpty()) "Running · Auto change on (运行中 · 自动更换已开启)"
+        else lines.joinToString("\n")
     }
 
     override fun onDestroy() {
