@@ -453,6 +453,8 @@ data class AppSettings(
     val localFallbackEnabled: Boolean = true,
     val forceLocalMode: Boolean = false,
     val localFallbackDir: String = "",
+    /** 用户通过系统文件夹选择器授权该目录的 SAF tree URI（用于写入上传的壁纸，Android 11+ 需要） */
+    val localFallbackDirUri: String = "",
 
     val bgApiUrl: String = "",
     val bgLocalPath: String = "",

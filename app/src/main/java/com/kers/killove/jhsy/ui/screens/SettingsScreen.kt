@@ -1,8 +1,11 @@
 package com.kers.killove.jhsy.ui.screens
 
+import android.content.Intent
 import androidx.fragment.app.FragmentActivity
 import com.kers.killove.jhsy.util.BiometricUnlock
+import com.kers.killove.jhsy.util.SafPaths
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.foundation.layout.Arrangement
@@ -314,6 +317,43 @@ fun SettingsScreen(
     var localDir by remember(settings.localFallbackDir) {
         mutableStateOf(settings.localFallbackDir)
     }
+    var localDirUri by remember(settings.localFallbackDirUri) {
+        mutableStateOf(settings.localFallbackDirUri)
+    }
+    var localDirMsg by remember { mutableStateOf<String?>(null) }
+    var showDirChoice by remember { mutableStateOf(false) }
+
+    // 「选择目录」：系统文件夹选择器 → 转成路径 + 持久化 SAF 读写授权（供「上传壁纸」写入）
+    val pickLocalDirLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            val path = SafPaths.treeUriToPath(uri)
+            if (path.isNullOrBlank()) {
+                localDirMsg = "无法识别该目录的路径，请选择设备存储里的文件夹（如 Pictures）"
+            } else {
+                localDir = path
+                localDirUri = uri.toString()
+                vm.saveSettings(settings.copy(localFallbackDir = path, localFallbackDirUri = uri.toString()))
+                localDirMsg = "已选择目录：$path"
+            }
+        }
+    }
+    // 「上传壁纸」：相册多选后复制到当前本地兜底目录
+    val pickWallpapersLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            localDirMsg = null
+            vm.importLocalWallpaperUris(uris, localDir, localDirUri)
+        }
+    }
     var localFbCache by remember(settings.localFallbackUseCache) { mutableStateOf(settings.localFallbackUseCache) }
     var localFbSkip by remember(settings.localFallbackCacheSkipNewest) { mutableIntStateOf(settings.localFallbackCacheSkipNewest) }
     var locAvoid by remember(settings.locationAvoidEnabled) { mutableStateOf(settings.locationAvoidEnabled) }
@@ -423,6 +463,7 @@ fun SettingsScreen(
                                             localFallbackEnabled = localFb,
                                             forceLocalMode = forceLocal,
                                             localFallbackDir = localDir.trim(),
+                                            localFallbackDirUri = localDirUri,
                                             localFallbackUseCache = localFbCache,
                                             localFallbackCacheSkipNewest = localFbSkip,
                                             locationAvoidEnabled = locAvoid,
@@ -1091,14 +1132,46 @@ fun SettingsScreen(
         if (dumpHijack) {
             Text("已被呆瓜模式劫持（强制关闭）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
-        OutlinedTextField(
-            value = localDir,
-            onValueChange = { localDir = it },
-            label = { Text("本地兜底目录（空=App 私有目录）") },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("/storage/emulated/0/Pictures/Wallpapers") }
+        Text(
+            "本地兜底目录：" + localDir.ifBlank { "App 私有目录（默认）" },
+            style = MaterialTheme.typography.bodySmall
         )
-        Text("当前：${vm.localFallbackInfo()}", style = MaterialTheme.typography.bodySmall)
+        if (localDir.isNotBlank() && localDirUri.isBlank()) {
+            Text(
+                "该目录还没有写入授权：点「选择目录」重新选一次，否则无法上传壁纸。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeOutlinedButton(
+                onClick = { if (!dumpHijack) showDirChoice = true },
+                modifier = Modifier.weight(1f),
+                enabled = !dumpHijack
+            ) { Text("选择目录") }
+            ThemeOutlinedButton(
+                onClick = {
+                    if (dumpHijack) return@ThemeOutlinedButton
+                    if (localDir.isNotBlank() && localDirUri.isBlank()) {
+                        localDirMsg = "该目录未授权写入，请先点「选择目录」重新授权"
+                    } else {
+                        pickWallpapersLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                enabled = !dumpHijack
+            ) { Text("上传壁纸") }
+        }
+        localDirMsg?.let { msg ->
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        val fbRev by vm.localFallbackRevision.collectAsState()
+        Text(
+            "当前：${remember(settings.localFallbackDir, fbRev) { vm.localFallbackInfo() }}",
+            style = MaterialTheme.typography.bodySmall
+        )
         RowSwitch(
             title = "本地兜底也使用下载缓存（跳过最新图）",
             checked = localFbCache,
@@ -1896,6 +1969,38 @@ fun SettingsScreen(
             showPinDialog = false
             pinTempInput = ""
         }
+    }
+
+    if (showDirChoice) {
+        AlertDialog(
+            onDismissRequest = { showDirChoice = false },
+            title = { Text("本地兜底目录") },
+            text = {
+                Text(
+                    "当前：" + localDir.ifBlank { "App 私有目录（默认）" } + "\n\n" +
+                        "「选择目录」打开系统文件夹选择器，并记住该目录的读写授权；之后「上传壁纸」会把选中的图片复制进去。\n" +
+                        "「使用默认目录」恢复为 App 私有目录（其他应用看不到）。"
+                )
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        showDirChoice = false
+                        pickLocalDirLauncher.launch(null)
+                    }) { Text("选择目录…") }
+                    TextButton(onClick = {
+                        showDirChoice = false
+                        localDir = ""
+                        localDirUri = ""
+                        vm.saveSettings(settings.copy(localFallbackDir = "", localFallbackDirUri = ""))
+                        localDirMsg = "已使用默认目录（App 私有目录）"
+                    }) { Text("使用默认目录") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDirChoice = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showPinDialog) {

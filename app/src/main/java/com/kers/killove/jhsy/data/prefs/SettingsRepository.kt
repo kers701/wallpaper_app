@@ -101,6 +101,7 @@ class SettingsRepository(private val context: Context) {
         val LOCAL_FALLBACK = booleanPreferencesKey("local_fallback")
         val FORCE_LOCAL = booleanPreferencesKey("force_local")
         val LOCAL_DIR = stringPreferencesKey("local_fallback_dir")
+        val LOCAL_DIR_URI = stringPreferencesKey("local_fallback_dir_uri")
         val BG_API = stringPreferencesKey("bg_api_url")
         val BG_LOCAL = stringPreferencesKey("bg_local_path")
         val BG_MODE = stringPreferencesKey("bg_mode")
@@ -276,6 +277,7 @@ class SettingsRepository(private val context: Context) {
             localFallbackEnabled = p[Keys.LOCAL_FALLBACK] ?: true,
             forceLocalMode = p[Keys.FORCE_LOCAL] ?: false,
             localFallbackDir = p[Keys.LOCAL_DIR] ?: "",
+            localFallbackDirUri = p[Keys.LOCAL_DIR_URI] ?: "",
             bgApiUrl = SecretCodec.decrypt(p[Keys.BG_API] ?: ""),
             bgLocalPath = p[Keys.BG_LOCAL] ?: "",
             bgMode = BgMode.fromCode(p[Keys.BG_MODE] ?: "auto"),
@@ -465,6 +467,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.LOCAL_FALLBACK] = settings.localFallbackEnabled
             p[Keys.FORCE_LOCAL] = settings.forceLocalMode
             p[Keys.LOCAL_DIR] = settings.localFallbackDir
+            p[Keys.LOCAL_DIR_URI] = settings.localFallbackDirUri
             p[Keys.BG_API] = SecretCodec.encrypt(settings.bgApiUrl)
             p[Keys.BG_LOCAL] = settings.bgLocalPath
             p[Keys.BG_MODE] = settings.bgMode.code

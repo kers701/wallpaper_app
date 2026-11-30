@@ -991,6 +991,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return "${dir.absolutePath}（${n} 张图）"
     }
 
+    /** 上传壁纸后递增，供设置页刷新「当前目录 / 张数」展示 */
+    private val _localFallbackRevision = MutableStateFlow(0)
+    val localFallbackRevision: StateFlow<Int> = _localFallbackRevision.asStateFlow()
+
+    /**
+     * 把相册 / 文件选择器选中的壁纸复制到本地兜底目录。
+     * - 目录为空：写入 App 私有默认目录
+     * - 目录来自「选择目录」：用持久化的 SAF tree URI 写入
+     */
+    fun importLocalWallpaperUris(uris: List<Uri>, dirPath: String, treeUriString: String) {
+        if (uris.isEmpty()) return
+        val app = getApplication<Application>()
+        val dir = dirPath.trim()
+        val treeUri = treeUriString.trim().takeIf { it.isNotEmpty() }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        if (dir.isNotEmpty() && treeUri == null) {
+            setStatus("该目录还没有写入授权：请先点「选择目录」重新选一次，再上传壁纸", popup = true)
+            return
+        }
+        viewModelScope.launch {
+            val target = if (dir.isEmpty()) {
+                File(app.filesDir, "local_fallback")
+            } else {
+                File(dir)
+            }
+            _busy.value = true
+            setStatus("正在上传 ${uris.size} 张壁纸…", popup = false)
+            val result = withContext(Dispatchers.IO) {
+                com.kers.killove.jhsy.data.local.LocalWallpaperImporter.import(app, target, treeUri, uris)
+            }
+            _busy.value = false
+            result.fold(
+                onSuccess = { n ->
+                    _localFallbackRevision.value++
+                    setStatus("已上传 $n 张壁纸到 ${target.absolutePath}", popup = true)
+                },
+                onFailure = { e ->
+                    setStatus("上传失败：${e.message}", popup = true)
+                }
+            )
+        }
+    }
+
     fun unlock(pin: String) {
         val s = settings.value
         if (!s.pinEnabled) {
