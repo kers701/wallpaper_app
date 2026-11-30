@@ -50,7 +50,8 @@ private data class DiagItem(
 fun DiagnosticsScreen(
     vm: MainViewModel,
     onBack: () -> Unit,
-    onOpenSettings: (String) -> Unit = {}
+    onOpenSettings: (String) -> Unit = {},
+    onOpenProcesses: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val textColor = LocalUiTextColor.current
@@ -198,6 +199,10 @@ fun DiagnosticsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.7f)
         )
+        ThemeOutlinedButton(
+            onClick = onOpenProcesses,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("进程检测页面…（查看各子进程在线状态）") }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

@@ -52,6 +52,7 @@ import com.kers.killove.jhsy.ui.screens.BlacklistSelectedScreen
 import com.kers.killove.jhsy.ui.screens.OverviewScreen
 import com.kers.killove.jhsy.ui.screens.PermissionOnboardingScreen
 import com.kers.killove.jhsy.ui.screens.SettingsScreen
+import com.kers.killove.jhsy.ui.screens.ProcessesScreen
 import com.kers.killove.jhsy.ui.screens.ProxyNodesScreen
 import com.kers.killove.jhsy.ui.screens.AiProvidersScreen
 import com.kers.killove.jhsy.ui.screens.AiModelGroupScreen
@@ -430,8 +431,12 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 onOpenSettings = { key ->
                                     vm.requestSettingsSection(key)
                                     if (!nav.popBackStack("settings", false)) nav.navigate("settings")
-                                }
+                                },
+                                onOpenProcesses = { nav.navigate("processes") }
                             )
+                        }
+                        composable("processes") {
+                            ProcessesScreen(onBack = { nav.popBackStack() })
                         }
                         composable("api_keys") {
                             ApiKeysScreen(vm, onBack = { nav.popBackStack() })

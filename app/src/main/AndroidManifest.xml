@@ -78,6 +78,13 @@
                 android:value="one_shot_manual_wallpaper_change" />
         </service>
 
+        <!-- 翻译子进程 :translate：即用即停，任务完成自动退出，不常驻 -->
+        <service
+            android:name=".service.TranslationService"
+            android:exported="false"
+            android:process=":translate"
+            android:stopWithTask="true" />
+
         <service
             android:name=".service.KeepAliveAccessibilityService"
             android:exported="true"

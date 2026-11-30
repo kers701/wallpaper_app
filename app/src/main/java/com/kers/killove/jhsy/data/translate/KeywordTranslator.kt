@@ -241,7 +241,20 @@ class KeywordTranslator(
      * 中文 → 英文（用于中文关键词同步到本地关键词列表）。
      * 返回 map：原文中文 -> 英文译文。
      */
-    suspend fun translateListToEn(words: List<String>, settings: AppSettings): Map<String, String> {
+    /** 对外入口：中文→英文，交给 :translate 子进程执行；子进程不可用时回退当前进程 */
+    suspend fun translateListToEn(words: List<String>, settings: AppSettings): Map<String, String> =
+        TranslationClient.translate(words, toEnglish = true) {
+            translateListToEnLocal(words, settings)
+        }
+
+    /** 对外入口：英文→中文，交给 :translate 子进程执行；子进程不可用时回退当前进程 */
+    suspend fun translateList(words: List<String>, settings: AppSettings): Map<String, String> =
+        TranslationClient.translate(words, toEnglish = false) {
+            translateListLocal(words, settings)
+        }
+
+    /** 当前进程内实际执行翻译（供 :translate 子进程调用，避免递归） */
+    internal suspend fun translateListToEnLocal(words: List<String>, settings: AppSettings): Map<String, String> {
         if (words.isEmpty()) return emptyMap()
         if (settings.translateAiMode) {
             if (settings.dualChannelTranslate) {
@@ -346,7 +359,8 @@ class KeywordTranslator(
         out
     }
 
-    suspend fun translateList(words: List<String>, settings: AppSettings): Map<String, String> {
+    /** 当前进程内实际执行翻译（供 :translate 子进程调用，避免递归） */
+    internal suspend fun translateListLocal(words: List<String>, settings: AppSettings): Map<String, String> {
         if (words.isEmpty()) return emptyMap()
         if (settings.translateAiMode) {
             if (settings.dualChannelTranslate) {
