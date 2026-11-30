@@ -9,9 +9,11 @@ import android.os.Process
 import androidx.core.content.ContextCompat
 import com.kers.killove.jhsy.data.remote.ProxyHttp
 import com.kers.killove.jhsy.data.remote.WallhavenApi
+import com.kers.killove.jhsy.data.translate.KeywordTranslator
 import com.kers.killove.jhsy.domain.AiFeature
 import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.domain.AppSettings
+import com.kers.killove.jhsy.domain.TranslateProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -40,6 +42,7 @@ object SelfCheck {
     )
 
     private val api = WallhavenApi()
+    private val translator = KeywordTranslator()
 
     /** 基础设定：换图来源、间隔、关键开关 */
     suspend fun basic(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
@@ -110,31 +113,48 @@ object SelfCheck {
         else fail("无法访问 Wallhaven：${r.detail}")
     }
 
-    /** Wallhaven API Key 有效性 */
+    /** Wallhaven API Key 有效性（配置了多个时全部检测） */
     suspend fun wallhavenKey(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         val keys = s.apiKeys.map { it.trim() }.filter { it.isNotBlank() }
         if (keys.isEmpty()) return@withContext warn("未配置 Wallhaven Key（公共内容仍可用，限制级不可用）")
-        var lastDetail = ""
-        keys.forEach { key ->
+        val lines = mutableListOf<String>()
+        var valid = 0
+        keys.forEachIndexed { i, key ->
             val r = api.validateApiKey(key)
-            if (r.ok) return@withContext ok("密钥有效（${r.latencyMs}ms）")
-            lastDetail = r.detail
+            if (r.ok) valid++
+            lines += "Key ${i + 1}：${if (r.ok) "有效 ${r.latencyMs}ms" else "无效（${r.detail}）"}"
         }
-        fail("已配置 ${keys.size} 个 Wallhaven Key，全部无效：$lastDetail")
+        val summary = "共 ${keys.size} 个，有效 $valid 个\n" + lines.joinToString("\n")
+        when {
+            valid == keys.size -> ok(summary)
+            valid > 0 -> warn(summary)
+            else -> fail(summary)
+        }
     }
 
-    /** 兜底 API 可用性 */
+    /** 兜底 API 可用性（支持多行/逗号分隔的多个地址，全部检测） */
     suspend fun fallbackApi(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         if (!s.networkFallbackEnabled) return@withContext ok("网络兜底未启用（跳过）")
-        if (s.fallbackApiUrl.isBlank()) return@withContext warn("已启用网络兜底，但未填写兜底 API URL")
-        val url = s.fallbackApiUrl.trim()
-            .replace("{width}", "1920")
-            .replace("{height}", "1080")
-            .replace("{w}", "1920")
-            .replace("{h}", "1080")
-        val r = api.probeUrl("兜底 API", url)
-        if (r.ok) ok("兜底 API 可访问（${r.latencyMs}ms，${r.detail}）")
-        else fail("兜底 API 不可访问：${r.detail}")
+        val urls = s.fallbackApiUrls()
+        if (urls.isEmpty()) return@withContext warn("已启用网络兜底，但未填写有效的兜底 API URL")
+        val lines = mutableListOf<String>()
+        var okCount = 0
+        urls.forEachIndexed { i, raw ->
+            val url = raw
+                .replace("{width}", "1920")
+                .replace("{height}", "1080")
+                .replace("{w}", "1920")
+                .replace("{h}", "1080")
+            val r = api.probeUrl("兜底 API ${i + 1}", url)
+            if (r.ok) okCount++
+            lines += "${i + 1}. ${if (r.ok) "可访问 ${r.latencyMs}ms" else "失败（${r.detail}）"}"
+        }
+        val summary = "共 ${urls.size} 个地址，可访问 $okCount 个\n" + lines.joinToString("\n")
+        when {
+            okCount == urls.size -> ok(summary)
+            okCount > 0 -> warn(summary)
+            else -> fail(summary)
+        }
     }
 
     /** AI 模型连通性（通用/检测项目） */
@@ -177,6 +197,37 @@ object SelfCheck {
             fail("翻译模型无响应：检查 Key / BaseURL / 模型名，或模型处于失败冷却")
         } else {
             ok("翻译链路正常 · 示例返回：${reply.take(30)}")
+        }
+    }
+
+    /** 普通翻译（谷歌 / 微软 / 腾讯等）：AI 智能翻译未开启时实际走这里，做真实翻译请求 */
+    suspend fun translationProvider(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
+        val provider = s.translateProvider
+        if (provider == TranslateProvider.Off) {
+            return@withContext if (s.translateAiMode) {
+                ok("普通翻译未启用（当前由 AI 智能翻译接管）")
+            } else {
+                warn("AI 智能翻译与普通翻译都未开启：关键词不会翻译")
+            }
+        }
+        val key = s.translateApiKey.trim()
+        if (provider != TranslateProvider.Google && key.isEmpty()) {
+            return@withContext fail("已选择「${provider.label}」，但 API Key 为空")
+        }
+        if (provider == TranslateProvider.Tencent && s.translateSecret.isBlank()) {
+            return@withContext fail("腾讯翻译需要 API Key + Secret Key，Secret 为空")
+        }
+        val reply = translator.probeProvider(s)
+        if (reply.isNullOrBlank()) {
+            val tip = when (provider) {
+                TranslateProvider.Google -> "检查网络/配额，或改用带 Key 的 Google 翻译 API"
+                TranslateProvider.Microsoft -> "检查 Key 与 Region（默认 global）"
+                TranslateProvider.Tencent -> "检查 SecretId / SecretKey 与接口额度"
+                TranslateProvider.Off -> ""
+            }
+            fail("${provider.label} 翻译请求失败：$tip")
+        } else {
+            ok("${provider.label} 翻译正常 · 示例返回：${reply.take(20)}")
         }
     }
 

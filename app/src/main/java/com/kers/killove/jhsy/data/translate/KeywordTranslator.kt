@@ -239,6 +239,30 @@ class KeywordTranslator(
         }
     }
 
+    /**
+     * 检测与修复用：用当前「普通翻译」配置实际翻译一个短词。
+     * 返回译文；未配置或请求失败返回 null。
+     */
+    suspend fun probeProvider(settings: AppSettings): String? {
+        val provider = settings.translateProvider
+        if (provider == TranslateProvider.Off) return null
+        val key = settings.translateApiKey.trim()
+        if (key.isEmpty() && provider != TranslateProvider.Google) return null
+        return try {
+            when (provider) {
+                TranslateProvider.Off -> null
+                TranslateProvider.Google ->
+                    translateGoogle(listOf("hello"), key).values.firstOrNull()
+                TranslateProvider.Microsoft ->
+                    translateMicrosoft(listOf("hello"), key, settings.translateRegion).values.firstOrNull()
+                TranslateProvider.Tencent ->
+                    translateTencent(listOf("hello"), key, settings.translateSecret).values.firstOrNull()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun translateGoogle(words: List<String>, apiKey: String): Map<String, String> =
         withContext(Dispatchers.IO) {
             val out = linkedMapOf<String, String>()
