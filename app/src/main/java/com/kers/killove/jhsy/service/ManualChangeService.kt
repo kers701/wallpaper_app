@@ -22,7 +22,9 @@ import com.kers.killove.jhsy.data.wallpaper.SystemWallpaperSetter
 import com.kers.killove.jhsy.domain.ChangeResult
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
+import com.kers.killove.jhsy.util.AppProcess
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
+import com.kers.killove.jhsy.util.ProcessEventStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,7 @@ class ManualChangeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var wakeLock: PowerManager.WakeLock? = null
     private var running = false
+    private var lastDetail = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,10 +59,13 @@ class ManualChangeService : Service() {
             return START_NOT_STICKY
         }
         running = true
+        lastDetail = ""
+        runCatching { ProcessEventStore.recordTrigger(this, AppProcess.name(), "点「立即更换」或通知里的更换按钮") }
         startFg("独立进程正在下载并更换…")
         scope.launch {
             if (!ProcessBridgePrefs.tryBeginChange(this@ManualChangeService, force = true)) {
                 ProcessBridgePrefs.setStatusHint(this@ManualChangeService, "已有更换在进行中")
+                lastDetail = "已有更换在进行中"
                 die()
                 return@launch
             }
@@ -109,6 +115,7 @@ class ManualChangeService : Service() {
             } finally {
                 ProcessBridgePrefs.releaseChange(this@ManualChangeService)
                 releaseWake()
+                lastDetail = detail
                 ProcessBridgePrefs.setStatusHint(this@ManualChangeService, detail)
                 die()
             }
@@ -117,6 +124,12 @@ class ManualChangeService : Service() {
     }
 
     private fun die() {
+        runCatching {
+            ProcessEventStore.recordStop(
+                this, AppProcess.name(),
+                "更换结束，自动退出（${lastDetail.ifBlank { "已完成" }}）"
+            )
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)

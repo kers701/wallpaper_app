@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kers.killove.jhsy.ui.LocalUiTextColor
+import com.kers.killove.jhsy.util.ProcessEventStore
 import com.kers.killove.jhsy.util.ProcessRegistry
 import com.kers.killove.jhsy.util.ProcessSpec
 import kotlinx.coroutines.delay
@@ -110,6 +111,22 @@ fun ProcessesScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = textColor.copy(alpha = 0.85f)
                     )
+                    val ev = remember(tick, spec.processName) {
+                        ProcessEventStore.load(context, spec.processName)
+                    }
+                    when (online) {
+                        true -> Text(
+                            "本次触发：" + ev.trigger.ifBlank { "暂无记录" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF4CAF50)
+                        )
+                        false -> Text(
+                            "上次结束：" + ev.stop.ifBlank { "暂无记录" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColor.copy(alpha = 0.75f)
+                        )
+                        null -> Unit
+                    }
                     ThemeOutlinedButton(onClick = { detail = spec }) { Text("查看详情") }
                 }
             }
@@ -125,10 +142,21 @@ fun ProcessesScreen(onBack: () -> Unit) {
                     Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val ev = remember(spec.processName) {
+                        ProcessEventStore.load(context, spec.processName)
+                    }
                     Text("进程名：${spec.processName}", style = MaterialTheme.typography.bodySmall)
                     Text("作用：${spec.role}", style = MaterialTheme.typography.bodySmall)
                     Text("如何触发：${spec.trigger}", style = MaterialTheme.typography.bodySmall)
                     Text("如何结束：${spec.stopHow}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "最近触发：" + ev.trigger.ifBlank { "暂无记录" },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "最近结束：" + ev.stop.ifBlank { "暂无记录" },
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             },
             confirmButton = {

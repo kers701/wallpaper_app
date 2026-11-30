@@ -9,6 +9,7 @@ import com.kers.killove.jhsy.data.prefs.SettingsRepository
 import com.kers.killove.jhsy.data.translate.TranslationClient
 import com.kers.killove.jhsy.service.WallpaperForegroundService
 import com.kers.killove.jhsy.util.AppProcess
+import com.kers.killove.jhsy.util.ProcessEventStore
 import com.kers.killove.jhsy.util.TranslationQuota
 import com.kers.killove.jhsy.util.TranslationTrace
 import com.kers.killove.jhsy.worker.ChangeWallpaperWorker
@@ -32,6 +33,7 @@ class WallpapercApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         AppProcess.init(this)
+        ProcessEventStore.init(this)
         TranslationClient.init(this)
         TranslationQuota.init(this)
         TranslationTrace.init(this)

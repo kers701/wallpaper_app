@@ -24,7 +24,9 @@ import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
 import com.kers.killove.jhsy.util.KeywordZhCacheStore
+import com.kers.killove.jhsy.util.AppProcess
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
+import com.kers.killove.jhsy.util.ProcessEventStore
 import com.kers.killove.jhsy.util.DestinyHelper
 import com.kers.killove.jhsy.util.DataSaverBudget
 import com.kers.killove.jhsy.util.RunLog
@@ -65,6 +67,18 @@ class WallpaperForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val triggerReason = when (intent?.action) {
+            null -> "启动 / 恢复前台服务（后台保活或系统重建）"
+            ACTION_STOP -> "收到停止指令"
+            ACTION_CHANGE_NOW -> "通知 / 外部触发更换"
+            ACTION_AVOID_PROMPT -> "通知：定位避让"
+            ACTION_BLACK_PROMPT -> "通知：添加应用黑名单"
+            ACTION_CYCLE_PURITY_MODE -> "通知：切换纯度模式"
+            ACTION_CONFIRM_PENDING -> "通知：确认操作"
+            ACTION_CANCEL_PENDING -> "通知：取消操作"
+            else -> "启动前台服务（${intent.action}）"
+        }
+        runCatching { ProcessEventStore.recordTrigger(this, AppProcess.name(), triggerReason) }
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -886,6 +900,14 @@ private suspend fun handleAddAvoidHere() {
     }
 
     override fun onDestroy() {
+        runCatching {
+            val reason = if (!ProcessBridgePrefs.enabled(this) && !ProcessBridgePrefs.superService(this)) {
+                "自动更换已关闭 / 前台服务停止"
+            } else {
+                "服务被停止（系统回收或手动停止）"
+            }
+            ProcessEventStore.recordStop(this, AppProcess.name(), reason)
+        }
         loopJob?.cancel()
         loopJob = null
         releaseWake()

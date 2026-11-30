@@ -6,6 +6,8 @@ import android.os.IBinder
 import com.kers.killove.jhsy.data.prefs.SettingsRepository
 import com.kers.killove.jhsy.data.translate.KeywordTranslator
 import com.kers.killove.jhsy.data.translate.TranslationJobStore
+import com.kers.killove.jhsy.util.AppProcess
+import com.kers.killove.jhsy.util.ProcessEventStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,9 +38,16 @@ class TranslationService : Service() {
         }
         synchronized(pendingLock) { pendingJobs++ }
         scope.launch {
+            var ok = false
             try {
                 val req = TranslationJobStore.readRequest(this@TranslationService, id)
                 if (req != null) {
+                    runCatching {
+                        ProcessEventStore.recordTrigger(
+                            this@TranslationService, AppProcess.name(),
+                            "翻译任务：${req.words.size} 词（${if (req.toEnglish) "中→英" else "英→中"}）"
+                        )
+                    }
                     val settings = SettingsRepository(this@TranslationService).settingsFlow.first()
                     val translator = KeywordTranslator()
                     val result = if (req.toEnglish) {
@@ -48,12 +57,19 @@ class TranslationService : Service() {
                     }
                     TranslationJobStore.writeResult(this@TranslationService, id, result, ok = true)
                     TranslationJobStore.deleteRequest(this@TranslationService, id)
+                    ok = true
                 }
             } catch (_: Exception) {
                 // 通知调用方失败，让它回退到调用方进程执行
                 runCatching { TranslationJobStore.writeResult(this@TranslationService, id, emptyMap(), ok = false) }
                 TranslationJobStore.deleteRequest(this@TranslationService, id)
             } finally {
+                runCatching {
+                    ProcessEventStore.recordStop(
+                        this@TranslationService, AppProcess.name(),
+                        if (ok) "任务完成，自动退出" else "任务失败，已回退调用方进程"
+                    )
+                }
                 synchronized(pendingLock) { pendingJobs = (pendingJobs - 1).coerceAtLeast(0) }
                 maybeStop()
             }

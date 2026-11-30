@@ -10,6 +10,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.kers.killove.jhsy.ui.WallpapercAppRoot
+import com.kers.killove.jhsy.util.AppProcess
+import com.kers.killove.jhsy.util.ProcessEventStore
 import com.kers.killove.jhsy.ui.theme.WallpapercTheme
 
 class MainActivity : FragmentActivity() {
@@ -26,6 +28,13 @@ class MainActivity : FragmentActivity() {
             WallpapercTheme {
                 WallpapercAppRoot()
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching {
+            ProcessEventStore.recordTrigger(this, AppProcess.name(), "打开 App / 回到前台")
         }
     }
 
