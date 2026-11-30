@@ -392,6 +392,10 @@ data class AppSettings(
     /** OpenAI 兼容接口，如 https://api.openai.com/v1 或中转 */
     val translateAiBaseUrl: String = "https://api.openai.com/v1",
     val translateAiModel: String = "gpt-4o-mini",
+    /** 双通道翻译：普通翻译优先，失败再走智能模型（默认 → 兜底） */
+    val dualChannelTranslate: Boolean = false,
+    /** 双通道下每天最多用模型翻译的词条数；0 = 不限额 */
+    val modelTranslateDailyLimit: Int = 0,
     /** 多 AI 提供商配置 JSON */
     val aiProvidersJson: String = "[]",
     /** 模型组 JSON */

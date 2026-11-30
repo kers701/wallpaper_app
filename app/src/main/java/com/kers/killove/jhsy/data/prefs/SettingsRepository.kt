@@ -68,6 +68,8 @@ class SettingsRepository(private val context: Context) {
         val TRANS_AI_KEY = stringPreferencesKey("translate_ai_api_key")
         val TRANS_AI_BASE = stringPreferencesKey("translate_ai_base_url")
         val TRANS_AI_MODEL = stringPreferencesKey("translate_ai_model")
+        val DUAL_TRANSLATE = booleanPreferencesKey("dual_channel_translate")
+        val MODEL_TRANSLATE_LIMIT = intPreferencesKey("model_translate_daily_limit")
         val AI_PROVIDERS = stringPreferencesKey("ai_providers_json")
         val AI_MODELS = stringPreferencesKey("ai_models_json")
         val AI_PROJECTS = stringPreferencesKey("ai_project_groups_json")
@@ -244,6 +246,8 @@ class SettingsRepository(private val context: Context) {
             translateAiApiKey = SecretCodec.decrypt(p[Keys.TRANS_AI_KEY] ?: ""),
             translateAiBaseUrl = p[Keys.TRANS_AI_BASE] ?: "https://api.openai.com/v1",
             translateAiModel = p[Keys.TRANS_AI_MODEL] ?: "gpt-4o-mini",
+            dualChannelTranslate = p[Keys.DUAL_TRANSLATE] ?: false,
+            modelTranslateDailyLimit = (p[Keys.MODEL_TRANSLATE_LIMIT] ?: 0).coerceAtLeast(0),
             aiProvidersJson = SecretCodec.decrypt(p[Keys.AI_PROVIDERS] ?: "[]"),
             aiModelsJson = SecretCodec.decrypt(p[Keys.AI_MODELS] ?: "[]"),
             aiProjectGroupsJson = SecretCodec.decrypt(p[Keys.AI_PROJECTS] ?: ""),
@@ -434,6 +438,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.TRANS_AI_KEY] = SecretCodec.encrypt(settings.translateAiApiKey)
             p[Keys.TRANS_AI_BASE] = settings.translateAiBaseUrl
             p[Keys.TRANS_AI_MODEL] = settings.translateAiModel
+            p[Keys.DUAL_TRANSLATE] = settings.dualChannelTranslate
+            p[Keys.MODEL_TRANSLATE_LIMIT] = settings.modelTranslateDailyLimit.coerceAtLeast(0)
             p[Keys.AI_PROVIDERS] = SecretCodec.encrypt(settings.aiProvidersJson)
             p[Keys.AI_MODELS] = SecretCodec.encrypt(settings.aiModelsJson)
             p[Keys.AI_PROJECTS] = SecretCodec.encrypt(settings.aiProjectGroupsJson)

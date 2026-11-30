@@ -2,6 +2,8 @@ package com.kers.killove.jhsy.data.translate
 
 import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.util.AiOneShot
+import com.kers.killove.jhsy.domain.AiRouter
+import com.kers.killove.jhsy.util.TranslationQuota
 import com.kers.killove.jhsy.domain.TranslateProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,7 +36,7 @@ class KeywordTranslator(
         settings: AppSettings,
         toEnglish: Boolean
     ): Map<String, String> = withContext(Dispatchers.IO) {
-        if (settings.translateAiApiKey.isBlank() || words.isEmpty()) return@withContext emptyMap()
+        if (words.isEmpty()) return@withContext emptyMap()
         val direction = if (toEnglish) {
             "Translate each Chinese phrase to concise English search keywords for image search."
         } else {
@@ -90,36 +92,144 @@ class KeywordTranslator(
         return out
     }
 
+    /** 普通翻译（谷歌 / 微软 / 腾讯），返回能翻译出的词条 */
+    private suspend fun ordinaryTranslate(
+        words: List<String>,
+        settings: AppSettings,
+        toEnglish: Boolean
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        if (words.isEmpty()) return@withContext emptyMap()
+        val provider = settings.translateProvider
+        if (provider == TranslateProvider.Off) return@withContext emptyMap()
+        val key = settings.translateApiKey.trim()
+        if (key.isEmpty() && provider != TranslateProvider.Google) return@withContext emptyMap()
+        try {
+            when (provider) {
+                TranslateProvider.Off -> emptyMap()
+                TranslateProvider.Google ->
+                    if (toEnglish) translateGoogleToEn(words, key) else translateGoogle(words, key)
+                TranslateProvider.Microsoft ->
+                    if (toEnglish) translateMicrosoftToEn(words, key, settings.translateRegion)
+                    else translateMicrosoft(words, key, settings.translateRegion)
+                TranslateProvider.Tencent ->
+                    if (toEnglish) translateTencentToEn(words, key, settings.translateSecret)
+                    else translateTencent(words, key, settings.translateSecret)
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /**
+     * 双通道：普通翻译优先；没翻出来的词条再走智能模型（默认 → 兜底）。
+     * 模型拒绝 / 空回复 / 答非所问都算失败，会继续下一个兜底模型；全部失败则这些词条不翻译。
+     * 每日模型额度用尽时，即使普通翻译失败也不进入模型链路。
+     */
+    private suspend fun dualChannelTranslate(
+        words: List<String>,
+        settings: AppSettings,
+        toEnglish: Boolean
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        val out = linkedMapOf<String, String>()
+        val ordinary = runCatching { ordinaryTranslate(words, settings, toEnglish) }
+            .getOrElse { emptyMap() }
+        out.putAll(ordinary)
+        val missing = words.filter { !out.containsKey(it) }
+        if (missing.isEmpty()) return@withContext out
+
+        val limit = settings.modelTranslateDailyLimit
+        if (!TranslationQuota.hasRemaining(limit)) return@withContext out
+        val allowance = TranslationQuota.remaining(limit)
+        val ask = if (allowance >= missing.size) missing else missing.take(allowance)
+        if (ask.isEmpty()) return@withContext out
+
+        val ai = aiTranslateWithValidation(ask, settings, toEnglish)
+        out.putAll(ai)
+        if (ai.isNotEmpty()) TranslationQuota.consume(ai.size)
+        out
+    }
+
+    /** 逐批调用智能模型翻译，并按批次校验结果（拒绝/限制/答非所问 → 失败，换下一个模型） */
+    private suspend fun aiTranslateWithValidation(
+        words: List<String>,
+        settings: AppSettings,
+        toEnglish: Boolean
+    ): Map<String, String> {
+        if (!AiRouter.hasAnyConfigured(settings) || words.isEmpty()) return emptyMap()
+        val direction = if (toEnglish) {
+            "Translate each Chinese phrase to concise English search keywords for image search."
+        } else {
+            "Translate each English tag to concise Simplified Chinese. One short phrase per line."
+        }
+        val out = linkedMapOf<String, String>()
+        val chunkSize = 8
+        val list = words.take(40)
+        var offset = 0
+        while (offset < list.size) {
+            val batch = list.subList(offset, minOf(offset + chunkSize, list.size))
+            offset += chunkSize
+            val numbered = batch.mapIndexed { i, w -> "${i + 1}. $w" }.joinToString("\n")
+            val userMsg =
+                "$direction\nReply with the same number of lines, format: N. translation\n\n$numbered"
+            val content = AiOneShot.chat(
+                settings = settings,
+                userContent = userMsg,
+                systemContent = "Precise bilingual keyword translator. Output only numbered lines. No history.",
+                temperature = 0.2,
+                feature = com.kers.killove.jhsy.domain.AiFeature.TRANSLATE,
+                accept = { reply -> isPlausibleTranslation(reply, batch, toEnglish) }
+            ) ?: continue
+            out.putAll(parseNumberedTranslations(batch, content))
+        }
+        return out
+    }
+
+    /** 模型回复有效性：拒绝、限制、答非所问、语言方向不对都判为失败 */
+    private fun isPlausibleTranslation(reply: String, words: List<String>, toEnglish: Boolean): Boolean {
+        val text = reply.trim()
+        if (text.isEmpty()) return false
+        val lower = text.lowercase()
+        val refusal = listOf(
+            "i'm sorry", "i am sorry", "i cannot", "i can't", "sorry,", "as an ai",
+            "unable to", "cannot assist", "can't assist", "content policy", "usage policies",
+            "against my", "抱歉", "无法翻译", "不能翻译", "无法完成", "不能提供",
+            "拒绝", "违规", "内容政策", "限制访问", "无法协助"
+        )
+        if (refusal.any { lower.contains(it) }) return false
+        // 答非所问：回复过长（远超输入体量）
+        val budget = words.sumOf { it.length } * 6 + 80
+        if (text.length > budget) return false
+        if (toEnglish) {
+            val letters = text.count { it in 'a'..'z' || it in 'A'..'Z' }
+            val cjk = text.count { it.code in 0x4E00..0x9FFF }
+            if (letters == 0) return false
+            if (cjk > 0 && cjk * 2 > text.length) return false
+        } else {
+            val cjk = text.count { it.code in 0x4E00..0x9FFF }
+            if (cjk == 0) return false
+        }
+        return true
+    }
+
     /**
      * 中文 → 英文（用于中文关键词同步到本地关键词列表）。
      * 返回 map：原文中文 -> 英文译文。
      */
     suspend fun translateListToEn(words: List<String>, settings: AppSettings): Map<String, String> {
         if (words.isEmpty()) return emptyMap()
-        if (settings.translateAiMode && com.kers.killove.jhsy.domain.AiRouter.hasAnyConfigured(settings)) {
-            return try {
-                translateViaAi(words, settings, toEnglish = true)
-            } catch (_: Exception) {
-                emptyMap()
+        if (settings.translateAiMode) {
+            if (settings.dualChannelTranslate) {
+                return dualChannelTranslate(words, settings, toEnglish = true)
+            }
+            if (AiRouter.hasAnyConfigured(settings)) {
+                return try {
+                    translateViaAi(words, settings, toEnglish = true)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
         }
-        if (settings.translateProvider == TranslateProvider.Off) {
-            return emptyMap()
-        }
-        val key = settings.translateApiKey.trim()
-        if (key.isEmpty() && settings.translateProvider != TranslateProvider.Google) {
-            return emptyMap()
-        }
-        return try {
-            when (settings.translateProvider) {
-                TranslateProvider.Off -> emptyMap()
-                TranslateProvider.Google -> translateGoogleToEn(words, key)
-                TranslateProvider.Microsoft -> translateMicrosoftToEn(words, key, settings.translateRegion)
-                TranslateProvider.Tencent -> translateTencentToEn(words, key, settings.translateSecret)
-            }
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        return ordinaryTranslate(words, settings, toEnglish = true)
     }
 
     private suspend fun translateGoogleToEn(words: List<String>, apiKey: String): Map<String, String> =
@@ -210,33 +320,19 @@ class KeywordTranslator(
 
     suspend fun translateList(words: List<String>, settings: AppSettings): Map<String, String> {
         if (words.isEmpty()) return emptyMap()
-        if (settings.translateAiMode &&
-            com.kers.killove.jhsy.domain.AiRouter.hasAnyConfigured(settings)
-        ) {
-            return try {
-                translateViaAi(words, settings, toEnglish = false)
-            } catch (_: Exception) {
-                emptyMap()
+        if (settings.translateAiMode) {
+            if (settings.dualChannelTranslate) {
+                return dualChannelTranslate(words, settings, toEnglish = false)
+            }
+            if (AiRouter.hasAnyConfigured(settings)) {
+                return try {
+                    translateViaAi(words, settings, toEnglish = false)
+                } catch (_: Exception) {
+                    emptyMap()
+                }
             }
         }
-        if (settings.translateProvider == TranslateProvider.Off) {
-            return emptyMap()
-        }
-        val key = settings.translateApiKey.trim()
-        if (key.isEmpty() && settings.translateProvider != TranslateProvider.Google) {
-            // 谷歌可走免费网页端备用；其它必须有 key
-            return emptyMap()
-        }
-        return try {
-            when (settings.translateProvider) {
-                TranslateProvider.Off -> emptyMap()
-                TranslateProvider.Google -> translateGoogle(words, key)
-                TranslateProvider.Microsoft -> translateMicrosoft(words, key, settings.translateRegion)
-                TranslateProvider.Tencent -> translateTencent(words, key, settings.translateSecret)
-            }
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        return ordinaryTranslate(words, settings, toEnglish = false)
     }
 
     /**

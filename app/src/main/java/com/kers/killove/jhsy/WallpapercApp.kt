@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.work.Configuration
 import com.kers.killove.jhsy.data.prefs.SettingsRepository
 import com.kers.killove.jhsy.service.WallpaperForegroundService
+import com.kers.killove.jhsy.util.TranslationQuota
 import com.kers.killove.jhsy.worker.ChangeWallpaperWorker
 import com.kers.killove.jhsy.worker.ScreenOnReceiver
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ class WallpapercApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        TranslationQuota.init(this)
         registerScreenReceiver()
         appScope.launch {
             runCatching {

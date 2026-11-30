@@ -28,13 +28,19 @@ object AiOneShot {
         systemContent: String? = null,
         temperature: Double = 0.2,
         feature: AiFeature = AiFeature.GENERAL,
-        onSettingsUpdate: (suspend (AppSettings) -> Unit)? = null
+        onSettingsUpdate: (suspend (AppSettings) -> Unit)? = null,
+        /** 结果校验：返回 false 视为无效回复（拒绝/答非所问等），继续尝试下一个兜底模型 */
+        accept: ((String) -> Boolean)? = null
     ): String? = withContext(Dispatchers.IO) {
         if (userContent.isBlank()) return@withContext null
+        val checker = accept
         val candidates = AiRouter.candidates(settings, feature)
         if (candidates.isEmpty()) {
             // 最终回退：旧单字段
-            return@withContext chatLegacy(settings, userContent, systemContent, temperature)
+            val legacy = chatLegacy(settings, userContent, systemContent, temperature)
+            return@withContext legacy?.takeIf { reply ->
+                checker == null || runCatching { checker(reply) }.getOrDefault(false)
+            }
         }
         var working = settings
         for (ep in candidates) {
@@ -46,8 +52,11 @@ object AiOneShot {
                 systemContent = systemContent,
                 temperature = temperature
             )
-            if (!reply.isNullOrBlank()) return@withContext reply
-            // 标记失败，冷却后可再试；写回模型组
+            if (reply != null && reply.isNotBlank()) {
+                val valid = checker == null || runCatching { checker(reply) }.getOrDefault(false)
+                if (valid) return@withContext reply
+            }
+            // 无回复 / 被拒绝 / 答非所问：标记失败并冷却，继续下一个模型
             val now = System.currentTimeMillis()
             val updated = AiRouter.models(working).map { m ->
                 if (m.id == ep.model.id) m.copy(failedUntil = now + FAIL_COOLDOWN_MS, updatedAt = now)

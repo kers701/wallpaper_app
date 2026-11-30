@@ -14,6 +14,7 @@ import com.kers.killove.jhsy.domain.AiFeature
 import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TranslateProvider
+import com.kers.killove.jhsy.util.TranslationQuota
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -176,15 +177,42 @@ object SelfCheck {
         }
     }
 
-    /** 智能翻译链路：开启后能否真正翻译（对应「开了翻译却没翻译」的问题） */
+    /** 智能翻译链路：开启后能否真正翻译（对应「开了翻译却没翻译」的问题）；双通道时同时报告普通翻译与额度 */
     suspend fun translation(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         if (!s.translateAiMode) return@withContext ok("AI 智能翻译未启用（跳过）")
+
+        // 双通道：普通翻译是主力，模型是兜底
+        var ordinaryOk = false
+        var ordinaryNote = ""
+        if (s.dualChannelTranslate) {
+            val ordinary = runCatching { translator.probeProvider(s) }.getOrNull()
+            ordinaryOk = !ordinary.isNullOrBlank()
+            val quotaText = if (s.modelTranslateDailyLimit > 0) {
+                "今日模型额度 ${TranslationQuota.usedToday()}/${s.modelTranslateDailyLimit}"
+            } else {
+                "今日模型已用 ${TranslationQuota.usedToday()}（不限额）"
+            }
+            ordinaryNote = when {
+                s.translateProvider == TranslateProvider.Off -> "普通翻译未启用"
+                ordinaryOk -> "普通翻译可用"
+                else -> "普通翻译不可用"
+            } + " · " + quotaText
+        }
+
         if (!AiRouter.hasAnyConfigured(s)) {
-            return@withContext fail("已开启 AI 智能翻译，但没有可用的 AI 提供商 / 模型")
+            return@withContext if (s.dualChannelTranslate && ordinaryOk) {
+                warn("双通道：$ordinaryNote；但未配置 AI 模型，普通翻译失败时无兜底")
+            } else {
+                fail("已开启 AI 智能翻译，但没有可用的 AI 提供商 / 模型")
+            }
         }
         val cfg = AiRouter.projectGroups(s).find { it.featureCode == AiFeature.TRANSLATE.code }
         if (cfg == null || cfg.defaultModelId.isBlank()) {
-            return@withContext fail("项目组「智能翻译」未选择默认生效模型（去「设置 → 超级智能体 → 项目组」选择）")
+            return@withContext if (s.dualChannelTranslate && ordinaryOk) {
+                warn("双通道：$ordinaryNote；项目组「智能翻译」未选默认模型，普通翻译失败时无兜底")
+            } else {
+                fail("项目组「智能翻译」未选择默认生效模型（去「设置 → 超级智能体 → 项目组」选择）")
+            }
         }
         val reply = AiOneShot.chat(
             settings = s,
@@ -193,6 +221,15 @@ object SelfCheck {
             temperature = 0.0,
             feature = AiFeature.TRANSLATE
         )
+        if (s.dualChannelTranslate) {
+            return@withContext when {
+                reply.isNullOrBlank() && ordinaryOk ->
+                    warn("双通道：$ordinaryNote；模型兜底不可用（检查模型 / Key / 冷却或额度），普通翻译失败时无法兜底")
+                reply.isNullOrBlank() ->
+                    fail("双通道：$ordinaryNote；模型兜底也不可用，当前翻译会全部失败")
+                else -> ok("双通道：$ordinaryNote；模型兜底正常 · 示例：${reply.take(20)}")
+            }
+        }
         if (reply.isNullOrBlank()) {
             fail("翻译模型无响应：检查 Key / BaseURL / 模型名，或模型处于失败冷却")
         } else {

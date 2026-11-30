@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.fragment.app.FragmentActivity
 import com.kers.killove.jhsy.util.BiometricUnlock
 import com.kers.killove.jhsy.util.SafPaths
+import com.kers.killove.jhsy.util.TranslationQuota
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -233,6 +234,10 @@ fun SettingsScreen(
     var pastLifeSplit by remember(settings.pastLifeIsolateSplit) { mutableStateOf(settings.pastLifeIsolateSplit) }
     var aiOn by remember(settings.aiEnabled) { mutableStateOf(settings.aiEnabled) }
     var transAiMode by remember(settings.translateAiMode) { mutableStateOf(settings.translateAiMode) }
+    var dualTrans by remember(settings.dualChannelTranslate) { mutableStateOf(settings.dualChannelTranslate) }
+    var modelTransLimit by remember(settings.modelTranslateDailyLimit) {
+        mutableStateOf(if (settings.modelTranslateDailyLimit > 0) settings.modelTranslateDailyLimit.toString() else "")
+    }
     var transAiKey by remember(settings.translateAiApiKey, keysVisible) {
         mutableStateOf(if (keysVisible) settings.translateAiApiKey else "")
     }
@@ -447,6 +452,8 @@ fun SettingsScreen(
                                             translateApiKey = if (keysVisible) transKey.trim() else settings.translateApiKey,
                                             aiEnabled = aiOn,
                                             translateAiMode = transAiMode,
+                                            dualChannelTranslate = dualTrans,
+                                            modelTranslateDailyLimit = modelTransLimit.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                                             pastLifeEnabled = pastLife,
                                             pastLifeDeepExplore = pastLifeDeep,
                                             pastLifeIsolateSplit = pastLifeSplit && isolate,
@@ -1709,6 +1716,42 @@ fun SettingsScreen(
                 else "已关闭：使用下方翻译引擎 API",
                 style = MaterialTheme.typography.bodySmall
             )
+            if (transAiMode && draftAiOk) {
+                RowSwitch(
+                    title = "双通道翻译（普通翻译优先）",
+                    checked = dualTrans && !dumpHijack,
+                    enabled = !dumpHijack,
+                    onChecked = { if (!dumpHijack) dualTrans = it }
+                )
+                if (dualTrans) {
+                    Text(
+                        "链路：普通翻译 → 失败后用项目组「智能翻译」的默认模型 → 仍失败/被拒绝/答非所问则按兜底模型顺序重试，全部不可用才算失败。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = modelTransLimit,
+                        onValueChange = { modelTransLimit = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("每日模型翻译上限（词条，留空=无限）") },
+                        supportingText = {
+                            Text(
+                                "今日已用 ${TranslationQuota.usedToday()} 条" +
+                                    if ((modelTransLimit.toIntOrNull() ?: 0) > 0) {
+                                        " / ${modelTransLimit}"
+                                    } else {
+                                        "（不限额）"
+                                    }
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "到达上限后：普通翻译失败也不进入模型链路，直接按翻译失败处理。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                }
+            }
             if (!transAiMode || !draftAiOk) {
                 EnumDropdown("翻译引擎", TranslateProvider.entries, transProv, enabled = !dumpHijack) { if (!dumpHijack) transProv = it }
                 if (keysVisible) {
