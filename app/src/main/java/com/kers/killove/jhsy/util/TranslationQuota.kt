@@ -66,4 +66,9 @@ object TranslationQuota {
         val (date, used) = read()
         write(today(), if (date == today()) used + count else count)
     }
+
+    /** 清零今天已用词条数（额度统计异常时可手动重置） */
+    fun reset() {
+        write(today(), 0)
+    }
 }

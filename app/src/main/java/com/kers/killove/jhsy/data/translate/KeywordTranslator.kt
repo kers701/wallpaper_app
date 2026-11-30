@@ -4,6 +4,7 @@ import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.util.AiOneShot
 import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.util.TranslationQuota
+import com.kers.killove.jhsy.util.TranslationTrace
 import com.kers.killove.jhsy.domain.TranslateProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,9 +44,9 @@ class KeywordTranslator(
             "Translate each English tag to concise Simplified Chinese. One short phrase per line."
         }
         val out = linkedMapOf<String, String>()
-        // 每批独立请求，互不带上一批内容
+        // 每批独立请求，互不带上一批内容；覆盖全部词条（不截断）
         val chunkSize = 8
-        val list = words.take(40)
+        val list = words
         var offset = 0
         while (offset < list.size) {
             val batch = list.subList(offset, minOf(offset + chunkSize, list.size))
@@ -63,6 +64,7 @@ class KeywordTranslator(
             ) ?: continue
             out.putAll(parseNumberedTranslations(batch, content))
         }
+        TranslationTrace.record(words.size, 0, out.size, "AI 优先")
         out
     }
 
@@ -103,21 +105,31 @@ class KeywordTranslator(
         if (provider == TranslateProvider.Off) return@withContext emptyMap()
         val key = settings.translateApiKey.trim()
         if (key.isEmpty() && provider != TranslateProvider.Google) return@withContext emptyMap()
-        try {
-            when (provider) {
-                TranslateProvider.Off -> emptyMap()
-                TranslateProvider.Google ->
-                    if (toEnglish) translateGoogleToEn(words, key) else translateGoogle(words, key)
-                TranslateProvider.Microsoft ->
-                    if (toEnglish) translateMicrosoftToEn(words, key, settings.translateRegion)
-                    else translateMicrosoft(words, key, settings.translateRegion)
-                TranslateProvider.Tencent ->
-                    if (toEnglish) translateTencentToEn(words, key, settings.translateSecret)
-                    else translateTencent(words, key, settings.translateSecret)
+        // 按提供商接口上限分批，覆盖全部词条（此前只翻前 20 个，剩下的全被误判为失败）
+        val chunkSize = if (provider == TranslateProvider.Tencent) 15 else 20
+        val out = linkedMapOf<String, String>()
+        var offset = 0
+        while (offset < words.size) {
+            val batch = words.subList(offset, minOf(offset + chunkSize, words.size))
+            offset += chunkSize
+            val got = try {
+                when (provider) {
+                    TranslateProvider.Off -> emptyMap()
+                    TranslateProvider.Google ->
+                        if (toEnglish) translateGoogleToEn(batch, key) else translateGoogle(batch, key)
+                    TranslateProvider.Microsoft ->
+                        if (toEnglish) translateMicrosoftToEn(batch, key, settings.translateRegion)
+                        else translateMicrosoft(batch, key, settings.translateRegion)
+                    TranslateProvider.Tencent ->
+                        if (toEnglish) translateTencentToEn(batch, key, settings.translateSecret)
+                        else translateTencent(batch, key, settings.translateSecret)
+                }
+            } catch (_: Exception) {
+                emptyMap()
             }
-        } catch (_: Exception) {
-            emptyMap()
+            out.putAll(got)
         }
+        out
     }
 
     /**
@@ -131,21 +143,35 @@ class KeywordTranslator(
         toEnglish: Boolean
     ): Map<String, String> = withContext(Dispatchers.IO) {
         val out = linkedMapOf<String, String>()
-        val ordinary = runCatching { ordinaryTranslate(words, settings, toEnglish) }
-            .getOrElse { emptyMap() }
-        out.putAll(ordinary)
-        val missing = words.filter { !out.containsKey(it) }
-        if (missing.isEmpty()) return@withContext out
-
+        // 1) 普通翻译优先（内部按接口上限分批，覆盖全部词条）
+        out.putAll(runCatching { ordinaryTranslate(words, settings, toEnglish) }.getOrElse { emptyMap() })
+        var missing = words.filter { !out.containsKey(it) }
+        // 2) 普通翻译失败词条重试一次，排除偶发网络抖动，避免直接跳到模型
+        if (missing.isNotEmpty()) {
+            out.putAll(runCatching { ordinaryTranslate(missing, settings, toEnglish) }.getOrElse { emptyMap() })
+            missing = words.filter { !out.containsKey(it) }
+        }
+        if (missing.isEmpty()) {
+            TranslationTrace.record(words.size, out.size, 0, "双通道")
+            return@withContext out
+        }
+        // 3) 每日模型额度：到上限后普通翻译失败也不再进入模型链路
         val limit = settings.modelTranslateDailyLimit
-        if (!TranslationQuota.hasRemaining(limit)) return@withContext out
+        if (!TranslationQuota.hasRemaining(limit)) {
+            TranslationTrace.record(words.size, out.size, 0, "双通道 · 额度用尽")
+            return@withContext out
+        }
         val allowance = TranslationQuota.remaining(limit)
         val ask = if (allowance >= missing.size) missing else missing.take(allowance)
-        if (ask.isEmpty()) return@withContext out
-
+        if (ask.isEmpty()) {
+            TranslationTrace.record(words.size, out.size, 0, "双通道 · 额度用尽")
+            return@withContext out
+        }
+        // 4) 智能模型：默认 → 兜底；拒绝/答非所问/限制都算失败并继续下一个
         val ai = aiTranslateWithValidation(ask, settings, toEnglish)
         out.putAll(ai)
         if (ai.isNotEmpty()) TranslationQuota.consume(ai.size)
+        TranslationTrace.record(words.size, out.size - ai.size, ai.size, "双通道")
         out
     }
 
@@ -229,7 +255,9 @@ class KeywordTranslator(
                 }
             }
         }
-        return ordinaryTranslate(words, settings, toEnglish = true)
+        val out = ordinaryTranslate(words, settings, toEnglish = true)
+        TranslationTrace.record(words.size, out.size, 0, "普通翻译")
+        return out
     }
 
     private suspend fun translateGoogleToEn(words: List<String>, apiKey: String): Map<String, String> =
@@ -332,7 +360,9 @@ class KeywordTranslator(
                 }
             }
         }
-        return ordinaryTranslate(words, settings, toEnglish = false)
+        val out = ordinaryTranslate(words, settings, toEnglish = false)
+        TranslationTrace.record(words.size, out.size, 0, "普通翻译")
+        return out
     }
 
     /**

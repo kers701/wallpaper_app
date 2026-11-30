@@ -248,6 +248,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return maxOf(settings.value.lastChangeAt, ProcessBridgePrefs.effectiveLastChangeAt(app))
     }
 
+    private var jumpTranslateRetryJob: Job? = null
+    private var jumpTranslateRetryRound = 0
+    private var jumpTranslateRetryCycle = 0L
+
     private suspend fun refreshJumpTranslation(s: AppSettings) {
         val ctx = getApplication<Application>()
         // 周期 = 壁纸设置完成时间戳（到下一次设置完成为止）
@@ -305,6 +309,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _jumpKeywordsZh.value = if (jumpWords.isEmpty()) emptyMap() else pick(jumpWords)
         _annihilationZh.value = if (anniWords.isEmpty()) emptyMap() else pick(anniWords)
         _illusionZh.value = if (illuWords.isEmpty()) emptyMap() else pick(illuWords)
+
+        // 失败词条自动重试（最多 2 轮，20 秒后），避免偶发失败后再也不翻译
+        val stillMissing = need.filter { !cache.containsKey(it) }
+        if (cycleId != jumpTranslateRetryCycle) {
+            jumpTranslateRetryCycle = cycleId
+            jumpTranslateRetryRound = 0
+        }
+        if (stillMissing.isNotEmpty() && jumpTranslateRetryRound < 2) {
+            jumpTranslateRetryRound++
+            jumpTranslateRetryJob?.cancel()
+            jumpTranslateRetryJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(20_000L)
+                runCatching { refreshJumpTranslation(settings.value) }
+            }
+        }
     }
 
     val recent = dao.recent(120)

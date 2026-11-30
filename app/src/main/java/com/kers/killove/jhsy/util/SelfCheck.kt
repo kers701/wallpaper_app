@@ -15,6 +15,7 @@ import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TranslateProvider
 import com.kers.killove.jhsy.util.TranslationQuota
+import com.kers.killove.jhsy.util.TranslationTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -180,6 +181,7 @@ object SelfCheck {
     /** 智能翻译链路：开启后能否真正翻译（对应「开了翻译却没翻译」的问题）；双通道时同时报告普通翻译与额度 */
     suspend fun translation(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         if (!s.translateAiMode) return@withContext ok("AI 智能翻译未启用（跳过）")
+        val trace = TranslationTrace.summary()
 
         // 双通道：普通翻译是主力，模型是兜底
         var ordinaryOk = false
@@ -224,16 +226,16 @@ object SelfCheck {
         if (s.dualChannelTranslate) {
             return@withContext when {
                 reply.isNullOrBlank() && ordinaryOk ->
-                    warn("双通道：$ordinaryNote；模型兜底不可用（检查模型 / Key / 冷却或额度），普通翻译失败时无法兜底")
+                    warn("双通道：$ordinaryNote；模型兜底不可用（检查模型 / Key / 冷却或额度），普通翻译失败时无法兜底；$trace")
                 reply.isNullOrBlank() ->
-                    fail("双通道：$ordinaryNote；模型兜底也不可用，当前翻译会全部失败")
-                else -> ok("双通道：$ordinaryNote；模型兜底正常 · 示例：${reply.take(20)}")
+                    fail("双通道：$ordinaryNote；模型兜底也不可用，当前翻译会全部失败；$trace")
+                else -> ok("双通道：$ordinaryNote；模型兜底正常 · 示例：${reply.take(20)}；$trace")
             }
         }
         if (reply.isNullOrBlank()) {
             fail("翻译模型无响应：检查 Key / BaseURL / 模型名，或模型处于失败冷却")
         } else {
-            ok("翻译链路正常 · 示例返回：${reply.take(30)}")
+            ok("翻译链路正常 · 示例返回：${reply.take(30)}；$trace")
         }
     }
 

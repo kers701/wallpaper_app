@@ -5,6 +5,7 @@ import androidx.fragment.app.FragmentActivity
 import com.kers.killove.jhsy.util.BiometricUnlock
 import com.kers.killove.jhsy.util.SafPaths
 import com.kers.killove.jhsy.util.TranslationQuota
+import com.kers.killove.jhsy.util.TranslationTrace
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -235,6 +236,9 @@ fun SettingsScreen(
     var aiOn by remember(settings.aiEnabled) { mutableStateOf(settings.aiEnabled) }
     var transAiMode by remember(settings.translateAiMode) { mutableStateOf(settings.translateAiMode) }
     var dualTrans by remember(settings.dualChannelTranslate) { mutableStateOf(settings.dualChannelTranslate) }
+    var quotaUsed by remember(dualTrans, settings.modelTranslateDailyLimit) {
+        mutableIntStateOf(TranslationQuota.usedToday())
+    }
     var modelTransLimit by remember(settings.modelTranslateDailyLimit) {
         mutableStateOf(if (settings.modelTranslateDailyLimit > 0) settings.modelTranslateDailyLimit.toString() else "")
     }
@@ -1734,7 +1738,7 @@ fun SettingsScreen(
                         label = { Text("每日模型翻译上限（词条，留空=无限）") },
                         supportingText = {
                             Text(
-                                "今日已用 ${TranslationQuota.usedToday()} 条" +
+                                "今日已用 ${quotaUsed} 条" +
                                     if ((modelTransLimit.toIntOrNull() ?: 0) > 0) {
                                         " / ${modelTransLimit}"
                                     } else {
@@ -1750,6 +1754,18 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                     )
+                    Text(
+                        TranslationTrace.summary(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                    ThemeOutlinedButton(
+                        onClick = {
+                            TranslationQuota.reset()
+                            quotaUsed = 0
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("重置今日模型翻译额度") }
                 }
             }
             if (!transAiMode || !draftAiOk) {
