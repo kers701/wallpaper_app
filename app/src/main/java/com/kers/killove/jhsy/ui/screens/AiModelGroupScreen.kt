@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,6 +43,12 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
     var editing by remember { mutableStateOf<AiModelEntry?>(null) }
     var deleteId by remember { mutableStateOf<String?>(null) }
 
+    // 多选批量删除
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showClearAll by remember { mutableStateOf(false) }
+    var showDeleteSelected by remember { mutableStateOf(false) }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -58,20 +65,57 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text("返回", color = textColor) }
         }
         Text(
-            "集合所有拉取/手写模型。优先级 0–100，数字越小越优先；同一功能多模型冲突时按优先级，失败自动下一档。",
+            "集合所有拉取/手写模型。优先级 0–100，数字越小越优先；同一功能多模型冲突时按优先级，失败自动下一档。\n" +
+                "支持「多选」批量删除与「全部清空」；删除/清空只影响模型组，不动提供商配置，保存后生效。",
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.7f)
         )
 
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeOutlinedButton(
+                onClick = {
+                    selectionMode = !selectionMode
+                    if (!selectionMode) selectedIds = emptySet()
+                },
+                modifier = Modifier.weight(1f),
+                enabled = list.isNotEmpty()
+            ) { Text(if (selectionMode) "退出多选" else "多选") }
+            ThemeOutlinedButton(
+                onClick = { showClearAll = true },
+                modifier = Modifier.weight(1f),
+                enabled = list.isNotEmpty()
+            ) { Text("全部清空") }
+        }
+
+        if (selectionMode) {
+            Text(
+                "已选 ${selectedIds.size} / ${list.size} 条",
+                style = MaterialTheme.typography.bodySmall,
+                color = textColor.copy(alpha = 0.85f)
+            )
+        }
+
         list.forEach { m ->
             val pname = providers[m.providerId]?.name ?: m.providerId.ifBlank { "?" }
+            val checked = selectedIds.contains(m.id)
             GlassCard {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        m.modelName + if (m.tag.isNotBlank()) " · ${m.tag}" else "",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = textColor
-                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (selectionMode) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    selectedIds = if (on) selectedIds + m.id else selectedIds - m.id
+                                }
+                            )
+                        }
+                        Text(
+                            m.modelName + if (m.tag.isNotBlank()) " · ${m.tag}" else "",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = textColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     Text(
                         "提供商: $pname · 优先级 ${m.priority}" +
                             if (!m.enabled) " · 已禁用" else "" +
@@ -84,9 +128,11 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = textColor.copy(alpha = 0.75f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeOutlinedButton(onClick = { editing = m }) { Text("编辑") }
-                        ThemeOutlinedButton(onClick = { deleteId = m.id }) { Text("删除") }
+                    if (!selectionMode) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemeOutlinedButton(onClick = { editing = m }) { Text("编辑") }
+                            ThemeOutlinedButton(onClick = { deleteId = m.id }) { Text("删除") }
+                        }
                     }
                 }
             }
@@ -96,8 +142,32 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             Text("暂无模型。请先在提供商配置中拉取或手写模型名。", color = textColor.copy(alpha = 0.7f))
         }
 
+        if (selectionMode) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeOutlinedButton(
+                    onClick = {
+                        selectedIds = if (list.isNotEmpty() && selectedIds.size == list.size) {
+                            emptySet()
+                        } else {
+                            list.map { it.id }.toSet()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (list.isNotEmpty() && selectedIds.size == list.size) "取消全选" else "全选") }
+                ThemeButton(
+                    onClick = { showDeleteSelected = true },
+                    modifier = Modifier.weight(1f),
+                    enabled = selectedIds.isNotEmpty()
+                ) { Text("删除所选 (${selectedIds.size})") }
+            }
+        }
+
         ThemeButton(
-            onClick = { vm.saveAiModels(list) },
+            onClick = {
+                vm.saveAiModels(list)
+                selectedIds = emptySet()
+                selectionMode = false
+            },
             modifier = Modifier.fillMaxWidth()
         ) { Text("保存模型组") }
     }
@@ -186,6 +256,54 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { deleteId = null }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showClearAll) {
+        AlertDialog(
+            onDismissRequest = { showClearAll = false },
+            title = { Text("全部清空模型组？") },
+            text = {
+                Text(
+                    "将清空模型组的全部 ${list.size} 条模型（仅从模型组移除，不影响提供商配置），" +
+                        "点「保存模型组」后生效。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    list = mutableListOf()
+                    selectedIds = emptySet()
+                    selectionMode = false
+                    showClearAll = false
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAll = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showDeleteSelected) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelected = false },
+            title = { Text("删除所选模型？") },
+            text = {
+                Text(
+                    "将删除所选的 ${selectedIds.size} 条模型（仅从模型组移除，不影响提供商配置），" +
+                        "点「保存模型组」后生效。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    list = list.filterNot { it.id in selectedIds }.toMutableList()
+                    selectedIds = emptySet()
+                    showDeleteSelected = false
+                    if (list.isEmpty()) selectionMode = false
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelected = false }) { Text("取消") }
             }
         )
     }
