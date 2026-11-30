@@ -855,14 +855,21 @@ private suspend fun handleAddAvoidHere() {
         }
     }
 
+    /** 只在通知里展示用：把每个单词的首字母大写（其余字符保持原样） */
+    private fun capitalizeWords(word: String): String =
+        word.trim().split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
+
     /** 正常运行正文：只显示下次用词「关键词(翻译)」；开启壁纸隔离时桌面一行、锁屏一行 */
     private fun buildNormalRunningText(s: AppSettings): String {
         val snap = runCatching { ProcessBridgePrefs.readJumpKeywords(this) }.getOrNull()
         val list = snap?.keywords?.takeIf { it.isNotEmpty() } ?: s.jumpKeywords
         if (list.isEmpty()) return "Running · Auto change on (运行中 · 自动更换已开启)"
         val zhMap = runCatching { KeywordZhCacheStore.load(this).map }.getOrDefault(emptyMap())
-        fun fmt(word: String): String {
-            val zh = zhMap[word]?.trim().orEmpty()
+        fun fmt(raw: String): String {
+            val word = capitalizeWords(raw)
+            val zh = zhMap[raw.trim()]?.trim().orEmpty()
             return if (zh.isNotEmpty()) "$word($zh)" else word
         }
         val n = list.size
