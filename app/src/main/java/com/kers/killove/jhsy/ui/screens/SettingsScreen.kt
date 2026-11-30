@@ -108,6 +108,7 @@ fun SettingsScreen(
     onOpenCloudSync: () -> Unit = {},
     onOpenAiProviders: () -> Unit = {},
     onOpenAiModels: () -> Unit = {},
+    onOpenAiProjectGroups: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
     onOpenFallbackUrls: () -> Unit = {},
     onCheckUpdate: () -> Unit = {}
@@ -1502,7 +1503,8 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "支持多个提供商配置；拉取后的模型进入「模型组」，可按优先级与生效项目调度，失败自动回退。",
+                "支持多个提供商配置；拉取后的模型进入「模型组」（只负责拉取/存放）。" +
+                    "哪个功能用哪个模型在「项目组」里配置：每项选默认生效模型 + 兜底模型（按顺序回退）。",
                 style = MaterialTheme.typography.bodySmall
             )
             if (keysVisible) {
@@ -1526,15 +1528,19 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("模型组…") }
                 ThemeOutlinedButton(
+                    onClick = onOpenAiProjectGroups,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("项目组…（默认 / 兜底模型）") }
+                ThemeOutlinedButton(
                     onClick = {
                         vm.saveSettings(settings.copy(aiEnabled = aiOn))
                         vm.testAiModelAvailability()
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = aiOn
-                ) { Text("检查 AI 可用性（按优先级）") }
+                ) { Text("检查 AI 可用性（按项目组回退顺序）") }
             } else {
-                LockedField("AI 提供商 / 模型组", onRequestUnlock = { showPinDialog = true })
+                LockedField("AI 提供商 / 模型组 / 项目组", onRequestUnlock = { showPinDialog = true })
             }
 
             Text(

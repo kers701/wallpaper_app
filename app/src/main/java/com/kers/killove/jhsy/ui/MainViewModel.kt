@@ -19,6 +19,8 @@ import com.kers.killove.jhsy.domain.BrainDumpMode
 import com.kers.killove.jhsy.domain.AiConfigCodec
 import com.kers.killove.jhsy.domain.AiFeature
 import com.kers.killove.jhsy.domain.AiModelEntry
+import com.kers.killove.jhsy.domain.AiProjectCodec
+import com.kers.killove.jhsy.domain.AiProjectConfig
 import com.kers.killove.jhsy.domain.AiProviderConfig
 import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.domain.DestinyRule
@@ -101,6 +103,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
     init {
+        // 升级迁移：旧「模型组声明生效项目」→ 新「项目组选择生效模型」（仅在尚未配置项目组且有模型时执行一次）
+        viewModelScope.launch {
+            val first = settingsRepo.settingsFlow.first()
+            val raw = first.aiProjectGroupsJson.trim()
+            if ((raw.isEmpty() || raw == "[]") && AiRouter.models(first).isNotEmpty()) {
+                settingsRepo.save(
+                    first.copy(
+                        aiProjectGroupsJson = AiProjectCodec.toJson(
+                            AiRouter.migrateProjectsFromLegacy(first)
+                        )
+                    )
+                )
+            }
+        }
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { s ->
                 ProxyHttp.applySettings(s)
@@ -1369,10 +1385,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveAiModels(list: List<AiModelEntry>) {
         viewModelScope.launch {
-            val s = settings.value
-            settingsRepo.save(s.copy(aiModelsJson = AiConfigCodec.modelsToJson(list)))
+            var next = settings.value.copy(aiModelsJson = AiConfigCodec.modelsToJson(list))
+            next = ensureProjectGroups(next)
+            next = pruneProjectGroups(next)
+            settingsRepo.save(next)
             setStatus("已保存模型组 ${list.size} 条", popup = true)
         }
+    }
+
+    /** 保存项目组：4 个基础项目各自的默认生效模型与兜底顺序 */
+    fun saveAiProjectGroups(list: List<AiProjectConfig>) {
+        viewModelScope.launch {
+            val normalized = AiFeature.entries.map { f ->
+                list.find { it.featureCode == f.code } ?: AiProjectConfig(featureCode = f.code)
+            }
+            settingsRepo.save(
+                settings.value.copy(aiProjectGroupsJson = AiProjectCodec.toJson(normalized))
+            )
+            setStatus("已保存项目组配置", popup = true)
+        }
+    }
+
+    /** 项目组尚未配置且已有模型时，按旧模型组自动生成一次（升级兼容） */
+    private suspend fun ensureProjectGroups(s: AppSettings): AppSettings {
+        val raw = s.aiProjectGroupsJson.trim()
+        if (raw.isNotEmpty() && raw != "[]") return s
+        if (AiRouter.models(s).isEmpty()) return s
+        return s.copy(
+            aiProjectGroupsJson = AiProjectCodec.toJson(AiRouter.migrateProjectsFromLegacy(s))
+        )
+    }
+
+    /** 删除模型后清理项目组里指向已不存在模型的引用，避免默认/兜底残留无效 id */
+    private fun pruneProjectGroups(s: AppSettings): AppSettings {
+        val raw = s.aiProjectGroupsJson.trim()
+        if (raw.isEmpty() || raw == "[]") return s
+        val ids = AiRouter.models(s).map { it.id }.toSet()
+        val parsed = AiProjectCodec.fromJson(raw)
+        val pruned = AiFeature.entries.map { f ->
+            val cfg = parsed.find { it.featureCode == f.code } ?: AiProjectConfig(featureCode = f.code)
+            AiProjectConfig(
+                featureCode = f.code,
+                defaultModelId = cfg.defaultModelId.takeIf { it in ids }.orEmpty(),
+                fallbackModelIds = cfg.fallbackModelIds.filter { it in ids }
+            )
+        }
+        return s.copy(aiProjectGroupsJson = AiProjectCodec.toJson(pruned))
     }
 
     /** 只把提供商里手写的模型名写入模型组（不请求 /models，避免把接口返回的全部模型都拉进来） */
@@ -1464,7 +1522,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // 同步手写到提供商 modelNamesText 可选：不改
-        settingsRepo.save(s.copy(aiModelsJson = AiConfigCodec.modelsToJson(existing)))
+        val saved = ensureProjectGroups(s.copy(aiModelsJson = AiConfigCodec.modelsToJson(existing)))
+        settingsRepo.save(saved)
         setStatus("$source：新增 $added · 模型组共 ${existing.size}", popup = true)
     }
 

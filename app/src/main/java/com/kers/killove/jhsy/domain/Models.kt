@@ -396,6 +396,8 @@ data class AppSettings(
     val aiProvidersJson: String = "[]",
     /** 模型组 JSON */
     val aiModelsJson: String = "[]",
+    /** 项目组 JSON：每个 AI 功能的默认生效模型 + 兜底模型顺序 */
+    val aiProjectGroupsJson: String = "",
     /** 前世今生：需跃迁模式；更换后用 AI 描述本次词与前后词关系 */
     val pastLifeEnabled: Boolean = false,
     /** 深入探索：主词+本图/上图标签为辅助词，段落 200～300 字 */

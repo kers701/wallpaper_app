@@ -10,9 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,12 +22,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.kers.killove.jhsy.domain.AiFeature
 import com.kers.killove.jhsy.domain.AiModelEntry
 import com.kers.killove.jhsy.domain.AiRouter
 import com.kers.killove.jhsy.ui.LocalUiTextColor
 import com.kers.killove.jhsy.ui.MainViewModel
 
+/**
+ * 模型组：只负责「把所有模型拉取并存放在这里」，以及删除 / 清空。
+ * 哪个功能用哪个模型由「项目组」配置（默认生效模型 + 兜底顺序）。
+ */
 @Composable
 fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
@@ -38,9 +39,8 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
         AiRouter.providers(settings).associateBy { it.id }
     }
     var list by remember(settings.aiModelsJson) {
-        mutableStateOf(AiRouter.models(settings).sortedWith(compareBy({ it.priority }, { -it.updatedAt })).toMutableList())
+        mutableStateOf(AiRouter.models(settings).sortedWith(compareBy({ -it.updatedAt })).toMutableList())
     }
-    var editing by remember { mutableStateOf<AiModelEntry?>(null) }
     var deleteId by remember { mutableStateOf<String?>(null) }
 
     // 多选批量删除
@@ -65,8 +65,9 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text("返回", color = textColor) }
         }
         Text(
-            "集合所有拉取/手写模型。优先级 0–100，数字越小越优先；同一功能多模型冲突时按优先级，失败自动下一档。\n" +
-                "支持「多选」批量删除与「全部清空」；删除/清空只影响模型组，不动提供商配置，保存后生效。",
+            "模型组只负责存放所有拉取到的模型，不再在这里设置生效项目。\n" +
+                "去「项目组」为前世今生 / 自然法则 / 智能翻译 / 通用检测分别选择默认生效模型与兜底模型（按顺序回退）。\n" +
+                "支持「多选」批量删除与「全部清空」，保存后生效。",
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.7f)
         )
@@ -117,20 +118,14 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
                         )
                     }
                     Text(
-                        "提供商: $pname · 优先级 ${m.priority}" +
+                        "提供商: $pname" +
                             if (!m.enabled) " · 已禁用" else "" +
                             if (m.failedUntil > System.currentTimeMillis()) " · 冷却中" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = textColor.copy(alpha = 0.75f)
                     )
-                    Text(
-                        "生效: " + m.features.mapNotNull { AiFeature.fromCode(it)?.label }.joinToString("、").ifBlank { "无" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = textColor.copy(alpha = 0.75f)
-                    )
                     if (!selectionMode) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThemeOutlinedButton(onClick = { editing = m }) { Text("编辑") }
                             ThemeOutlinedButton(onClick = { deleteId = m.id }) { Text("删除") }
                         }
                     }
@@ -172,82 +167,11 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
         ) { Text("保存模型组") }
     }
 
-    editing?.let { draft0 ->
-        var priorityText by remember(draft0.id) { mutableStateOf(draft0.priority.toString()) }
-        var tag by remember(draft0.id) { mutableStateOf(draft0.tag) }
-        var enabled by remember(draft0.id) { mutableStateOf(draft0.enabled) }
-        var feats by remember(draft0.id) { mutableStateOf(draft0.features.toMutableSet()) }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("编辑模型 · ${draft0.modelName}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = priorityText,
-                        onValueChange = { priorityText = it.filter { c -> c.isDigit() }.take(3) },
-                        label = { Text("优先级 0–100（越小越优先）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tag,
-                        onValueChange = { tag = it },
-                        label = { Text("自定义标签") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    RowSwitch(title = "启用", checked = enabled, onChecked = { enabled = it })
-                    Text("生效项目", style = MaterialTheme.typography.labelMedium)
-                    AiFeature.entries.forEach { f ->
-                        FilterChip(
-                            selected = feats.contains(f.code),
-                            onClick = {
-                                feats = feats.toMutableSet().also {
-                                    if (it.contains(f.code)) it.remove(f.code) else it.add(f.code)
-                                }
-                            },
-                            label = { Text(f.label) }
-                        )
-                    }
-                    ThemeOutlinedButton(onClick = {
-                        // 清除失败冷却
-                        val idx = list.indexOfFirst { it.id == draft0.id }
-                        if (idx >= 0) {
-                            list = list.toMutableList().also {
-                                it[idx] = it[idx].copy(failedUntil = 0L)
-                            }
-                        }
-                    }) { Text("清除失败冷却") }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val pr = priorityText.toIntOrNull()?.coerceIn(0, 100) ?: 50
-                    val next = draft0.copy(
-                        priority = pr,
-                        tag = tag.trim(),
-                        enabled = enabled,
-                        features = feats.ifEmpty { setOf(AiFeature.GENERAL.code) },
-                        updatedAt = System.currentTimeMillis()
-                    )
-                    val idx = list.indexOfFirst { it.id == draft0.id }
-                    if (idx >= 0) {
-                        list = list.toMutableList().also { it[idx] = next }
-                    }
-                    editing = null
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = null }) { Text("取消") }
-            }
-        )
-    }
-
     deleteId?.let { id ->
         AlertDialog(
             onDismissRequest = { deleteId = null },
             title = { Text("确认删除该模型？") },
-            text = { Text("仅从模型组移除，不影响提供商配置。") },
+            text = { Text("从模型组移除；项目组里引用它的位置会在下次打开项目组时显示为未选择，请记得重新指定。") },
             confirmButton = {
                 TextButton(onClick = {
                     list = list.filter { it.id != id }.toMutableList()
@@ -266,8 +190,8 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             title = { Text("全部清空模型组？") },
             text = {
                 Text(
-                    "将清空模型组的全部 ${list.size} 条模型（仅从模型组移除，不影响提供商配置），" +
-                        "点「保存模型组」后生效。"
+                    "将清空模型组的全部 ${list.size} 条模型；项目组里引用的模型会全部失效，" +
+                        "需重新拉取并在项目组中指定。点「保存模型组」后生效。"
                 )
             },
             confirmButton = {
@@ -290,7 +214,7 @@ fun AiModelGroupScreen(vm: MainViewModel, onBack: () -> Unit) {
             title = { Text("删除所选模型？") },
             text = {
                 Text(
-                    "将删除所选的 ${selectedIds.size} 条模型（仅从模型组移除，不影响提供商配置），" +
+                    "将删除所选的 ${selectedIds.size} 条模型；项目组里引用这些模型的位置会失效。" +
                         "点「保存模型组」后生效。"
                 )
             },

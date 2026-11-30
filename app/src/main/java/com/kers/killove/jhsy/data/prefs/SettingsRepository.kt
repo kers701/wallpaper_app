@@ -70,6 +70,7 @@ class SettingsRepository(private val context: Context) {
         val TRANS_AI_MODEL = stringPreferencesKey("translate_ai_model")
         val AI_PROVIDERS = stringPreferencesKey("ai_providers_json")
         val AI_MODELS = stringPreferencesKey("ai_models_json")
+        val AI_PROJECTS = stringPreferencesKey("ai_project_groups_json")
         val PAST_LIFE = booleanPreferencesKey("past_life_enabled")
         val PAST_LIFE_DEEP = booleanPreferencesKey("past_life_deep_explore")
         val PAST_LIFE_SPLIT = booleanPreferencesKey("past_life_isolate_split")
@@ -244,6 +245,7 @@ class SettingsRepository(private val context: Context) {
             translateAiModel = p[Keys.TRANS_AI_MODEL] ?: "gpt-4o-mini",
             aiProvidersJson = SecretCodec.decrypt(p[Keys.AI_PROVIDERS] ?: "[]"),
             aiModelsJson = SecretCodec.decrypt(p[Keys.AI_MODELS] ?: "[]"),
+            aiProjectGroupsJson = SecretCodec.decrypt(p[Keys.AI_PROJECTS] ?: ""),
             pastLifeEnabled = p[Keys.PAST_LIFE] ?: false,
             pastLifeDeepExplore = p[Keys.PAST_LIFE_DEEP] ?: false,
             pastLifeIsolateSplit = p[Keys.PAST_LIFE_SPLIT] ?: false,
@@ -432,6 +434,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.TRANS_AI_MODEL] = settings.translateAiModel
             p[Keys.AI_PROVIDERS] = SecretCodec.encrypt(settings.aiProvidersJson)
             p[Keys.AI_MODELS] = SecretCodec.encrypt(settings.aiModelsJson)
+            p[Keys.AI_PROJECTS] = SecretCodec.encrypt(settings.aiProjectGroupsJson)
             p[Keys.PAST_LIFE] = settings.pastLifeEnabled
             p[Keys.PAST_LIFE_DEEP] = settings.pastLifeDeepExplore
             p[Keys.PAST_LIFE_SPLIT] = settings.pastLifeIsolateSplit

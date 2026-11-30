@@ -161,8 +161,68 @@ object AiConfigCodec {
     }
 }
 
+/** 项目组：某个 AI 功能选择生效模型；默认模型失败后按 [fallbackModelIds] 顺序回退 */
+data class AiProjectConfig(
+    val featureCode: String,
+    val defaultModelId: String = "",
+    val fallbackModelIds: List<String> = emptyList()
+) {
+    /** 生效顺序：默认模型 → 兜底（去空、去重） */
+    fun orderedModelIds(): List<String> =
+        (listOf(defaultModelId) + fallbackModelIds).filter { it.isNotBlank() }.distinct()
+}
+
+object AiProjectCodec {
+    fun toJson(list: List<AiProjectConfig>): String {
+        val arr = JSONArray()
+        list.forEach { c ->
+            val fb = JSONArray()
+            c.fallbackModelIds.forEach { fb.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("feature", c.featureCode)
+                    .put("default", c.defaultModelId)
+                    .put("fallbacks", fb)
+            )
+        }
+        return arr.toString()
+    }
+
+    fun fromJson(json: String?): List<AiProjectConfig> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val code = o.optString("feature").trim()
+                    if (code.isBlank()) continue
+                    val fbArr = o.optJSONArray("fallbacks")
+                    val fb = buildList {
+                        if (fbArr != null) {
+                            for (j in 0 until fbArr.length()) {
+                                val id = fbArr.optString(j).trim()
+                                if (id.isNotBlank()) add(id)
+                            }
+                        }
+                    }
+                    add(
+                        AiProjectConfig(
+                            featureCode = code,
+                            defaultModelId = o.optString("default").trim(),
+                            fallbackModelIds = fb.distinct()
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}
+
 /**
- * 解析可用调用端点：按优先级选模型，失败可回退。
+ * 解析可用调用端点：优先按项目组（默认 → 兜底）顺序；未配置项目组时兼容旧模型组优先级。
  */
 object AiRouter {
     data class Endpoint(
@@ -218,15 +278,63 @@ object AiRouter {
         return s.translateAiApiKey.isNotBlank() && s.translateAiModel.isNotBlank()
     }
 
-    /** 按优先级列出可用于某功能的端点 */
+    /** 4 个基础项目的空配置 */
+    fun emptyProjects(): List<AiProjectConfig> =
+        AiFeature.entries.map { AiProjectConfig(featureCode = it.code) }
+
+    /**
+     * 旧模型组迁移为项目组：每个功能取「声明覆盖该功能」的模型，按旧优先级排序，
+     * 第一条作为默认生效模型，其余按顺序作为兜底。
+     */
+    fun migrateProjectsFromLegacy(s: AppSettings): List<AiProjectConfig> {
+        val ms = models(s)
+        return AiFeature.entries.map { f ->
+            val ranked = ms
+                .filter { it.covers(f) && it.enabled && it.modelName.isNotBlank() }
+                .sortedWith(compareBy({ it.priority }, { -it.updatedAt }))
+                .map { it.id }
+                .distinct()
+            AiProjectConfig(
+                featureCode = f.code,
+                defaultModelId = ranked.firstOrNull().orEmpty(),
+                fallbackModelIds = ranked.drop(1)
+            )
+        }
+    }
+
+    /** 项目组配置：未配置过（空 / 空数组）时按旧模型组即时迁移，保证 4 个基础项目齐全 */
+    fun projectGroups(s: AppSettings): List<AiProjectConfig> {
+        val raw = s.aiProjectGroupsJson.trim()
+        val parsed = if (raw.isEmpty() || raw == "[]") emptyList() else AiProjectCodec.fromJson(raw)
+        val source = if (parsed.isEmpty()) migrateProjectsFromLegacy(s) else parsed
+        val byCode = source.associateBy { it.featureCode }
+        return AiFeature.entries.map { f ->
+            byCode[f.code] ?: AiProjectConfig(featureCode = f.code)
+        }
+    }
+
+    /** 按项目组顺序（默认生效模型 → 兜底）列出某功能的候选端点，跳过不可用 / 冷却中的模型 */
     fun candidates(s: AppSettings, feature: AiFeature): List<Endpoint> {
         val now = System.currentTimeMillis()
         val providerMap = providers(s).filter { it.enabled && it.apiKey.isNotBlank() }.associateBy { it.id }
-        return models(s)
+        val all = models(s)
+        val byId = all.associateBy { it.id }
+        val cfg = projectGroups(s).find { it.featureCode == feature.code }
+        val ordered = cfg?.orderedModelIds().orEmpty()
+            .mapNotNull { byId[it] }
+            .filter { it.isUsable(now) }
+            .mapNotNull { m ->
+                val p = providerMap[m.providerId] ?: providerMap.values.firstOrNull()
+                if (p == null) null else Endpoint(p, m)
+            }
+        if (ordered.isNotEmpty()) return ordered
+
+        // 兜底：项目组尚未配置，或引用的模型全部失效时，沿用旧的「覆盖 + 优先级」逻辑
+        return all
             .filter { it.isUsable(now) && it.covers(feature) }
             .mapNotNull { m ->
                 val p = providerMap[m.providerId] ?: providerMap.values.firstOrNull()
-                if (p == null || !p.enabled || p.apiKey.isBlank()) null else Endpoint(p, m)
+                if (p == null) null else Endpoint(p, m)
             }
             .sortedWith(
                 compareBy<Endpoint> { it.model.priority }
