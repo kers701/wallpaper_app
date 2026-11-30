@@ -1375,6 +1375,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 只把提供商里手写的模型名写入模型组（不请求 /models，避免把接口返回的全部模型都拉进来） */
+    fun addManualModelsForProvider(providerId: String) {
+        viewModelScope.launch {
+            val s = settings.value
+            val p = AiRouter.providers(s).find { it.id == providerId }
+            if (p == null) {
+                setStatus("提供商不存在", popup = true)
+                return@launch
+            }
+            val names = p.modelNames()
+            if (names.isEmpty()) {
+                setStatus("该提供商没有手写模型名", popup = true)
+                return@launch
+            }
+            _busy.value = true
+            mergeModelsFromNames(s, p.id, names, source = "手写")
+            _busy.value = false
+        }
+    }
+
     /** 从某提供商拉取 /models，合并进模型组 */
     fun fetchModelsForProvider(providerId: String) {
         viewModelScope.launch {

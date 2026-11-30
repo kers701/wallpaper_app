@@ -44,6 +44,8 @@ fun AiProvidersScreen(
     }
     var editing by remember { mutableStateOf<AiProviderConfig?>(null) }
     var deleteId by remember { mutableStateOf<String?>(null) }
+    // 拉取模型方式选择（有手写模型名时）
+    var pullChoice by remember { mutableStateOf<AiProviderConfig?>(null) }
 
     Column(
         Modifier
@@ -61,7 +63,9 @@ fun AiProvidersScreen(
             TextButton(onClick = onBack) { Text("返回", color = textColor) }
         }
         Text(
-            "可配置多个提供商。保存后点「拉取模型」写入模型组；在模型组中设置优先级与生效项目。",
+            "可配置多个提供商。保存后点「拉取模型」写入模型组；在模型组中设置优先级与生效项目。\n" +
+                "注意：「拉取模型」会把接口 /models 返回的模型全部写入模型组（Gemini 等端点可能返回几十条）；" +
+                "若已手写模型名，可选择只写入手写名单。",
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.7f)
         )
@@ -95,7 +99,11 @@ fun AiProvidersScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeOutlinedButton(onClick = { editing = p }) { Text("编辑") }
-                        ThemeOutlinedButton(onClick = { vm.fetchModelsForProvider(p.id) }) { Text("拉取模型") }
+                        ThemeOutlinedButton(onClick = {
+                            // 有手写模型名时先让用户选：只写入手写名单 / 拉取接口全部
+                            if (p.modelNames().isEmpty()) vm.fetchModelsForProvider(p.id)
+                            else pullChoice = p
+                        }) { Text("拉取模型") }
                         ThemeOutlinedButton(onClick = { deleteId = p.id }) { Text("删除") }
                     }
                 }
@@ -172,6 +180,38 @@ fun AiProvidersScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteId = null }) { Text("取消") }
+            }
+        )
+    }
+
+    pullChoice?.let { p ->
+        val manual = p.modelNames()
+        AlertDialog(
+            onDismissRequest = { pullChoice = null },
+            title = { Text("拉取模型方式") },
+            text = {
+                Text(
+                    "该提供商已手写 ${manual.size} 个模型名：\n" +
+                        manual.take(4).joinToString("、") +
+                        (if (manual.size > 4) "…" else "") + "\n\n" +
+                        "「只写入手写名单」不请求接口，直接把上面这些名字加入模型组；\n" +
+                        "「拉取接口全部」会把 ${p.name.ifBlank { "该提供商" }} 的 /models 返回的所有模型都加进来（可能几十条）。"
+                )
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        pullChoice = null
+                        vm.addManualModelsForProvider(p.id)
+                    }) { Text("只写入手写 ${manual.size} 条") }
+                    TextButton(onClick = {
+                        pullChoice = null
+                        vm.fetchModelsForProvider(p.id)
+                    }) { Text("拉取接口全部") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pullChoice = null }) { Text("取消") }
             }
         )
     }
