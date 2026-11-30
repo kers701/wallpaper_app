@@ -39,6 +39,8 @@ object SelfCheck {
         "mp4", "webm", "mkv", "mov", "3gp"
     )
 
+    private val api = WallhavenApi()
+
     /** 基础设定：换图来源、间隔、关键开关 */
     suspend fun basic(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         val sources = mutableListOf<String>()
@@ -103,7 +105,7 @@ object SelfCheck {
 
     /** 网络：Wallhaven 接口连通性（会走当前代理设置） */
     suspend fun network(): Outcome = withContext(Dispatchers.IO) {
-        val r = WallhavenApi.probeUrl("Wallhaven", "https://wallhaven.cc/api/v1/search?q=nature&page=1")
+        val r = api.probeUrl("Wallhaven", "https://wallhaven.cc/api/v1/search?q=nature&page=1")
         if (r.ok) ok("可访问 Wallhaven（${r.latencyMs}ms，${r.detail}）")
         else fail("无法访问 Wallhaven：${r.detail}")
     }
@@ -114,7 +116,7 @@ object SelfCheck {
         if (keys.isEmpty()) return@withContext warn("未配置 Wallhaven Key（公共内容仍可用，限制级不可用）")
         var lastDetail = ""
         keys.forEach { key ->
-            val r = WallhavenApi.validateApiKey(key)
+            val r = api.validateApiKey(key)
             if (r.ok) return@withContext ok("密钥有效（${r.latencyMs}ms）")
             lastDetail = r.detail
         }
@@ -130,7 +132,7 @@ object SelfCheck {
             .replace("{height}", "1080")
             .replace("{w}", "1920")
             .replace("{h}", "1080")
-        val r = WallhavenApi.probeUrl("兜底 API", url)
+        val r = api.probeUrl("兜底 API", url)
         if (r.ok) ok("兜底 API 可访问（${r.latencyMs}ms，${r.detail}）")
         else fail("兜底 API 不可访问：${r.detail}")
     }
@@ -251,7 +253,7 @@ object SelfCheck {
     suspend fun proxySubscription(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         if (!s.proxyEnabled) return@withContext ok("代理未启用（跳过）")
         if (s.proxySubUrl.isBlank()) return@withContext ok("未使用代理订阅链接（跳过）")
-        val r = WallhavenApi.probeUrl("代理订阅", s.proxySubUrl.trim())
+        val r = api.probeUrl("代理订阅", s.proxySubUrl.trim())
         if (r.ok) ok("订阅地址可访问（${r.latencyMs}ms）")
         else fail("订阅地址不可访问：${r.detail}")
     }
