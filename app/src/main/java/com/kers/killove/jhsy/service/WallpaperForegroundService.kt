@@ -20,6 +20,7 @@ import com.kers.killove.jhsy.data.prefs.SettingsRepository
 import com.kers.killove.jhsy.data.remote.ProxyHttp
 import com.kers.killove.jhsy.data.remote.WallhavenApi
 import com.kers.killove.jhsy.data.wallpaper.SystemWallpaperSetter
+import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
@@ -49,7 +50,7 @@ class WallpaperForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile private var lastStatusText: String = "运行中 · 自动更换已开启"
+    @Volatile private var lastStatusText: String = "Running · Auto change on (运行中 · 自动更换已开启)"
     /** none | avoid | blacklist | destiny_force — 通知二次确认 */
     @Volatile private var pendingConfirm: String = "none"
 
@@ -618,10 +619,11 @@ private suspend fun handleAddAvoidHere() {
                         return "省电休眠 · 电量 $pct%（阈值 ${s.powerSaveBatteryThreshold}%）"
                     }
                 }
+                return buildNormalRunningText(s)
             }
-            "运行中 · 自动更换已开启"
+            "Running · Auto change on (运行中 · 自动更换已开启)"
         } catch (_: Exception) {
-            "后台更换服务运行中"
+            "Service running in background (后台更换服务运行中)"
         }
     }
 
@@ -747,27 +749,31 @@ private suspend fun handleAddAvoidHere() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val mode = ProcessBridgePrefs.purityMode(this)
-        val accessLabel = currentAccessLabel()
+        val settingsNow = currentSettingsOrNull()
         val activeDestiny = runCatching { DestinyHelper.resolveActive(this) }.getOrNull()
-        val modeTitle = if (activeDestiny != null) {
-            val shortName = DestinyHelper.shortName(activeDestiny.name)
-            "MiroFlweat·命运模式($shortName)·$accessLabel"
-        } else {
-            ProcessBridgePrefs.purityModeTitle(mode)
+        val modeName = when (mode) {
+            ProcessBridgePrefs.MODE_HEALTH -> "健康模式"
+            ProcessBridgePrefs.MODE_HEARTBEAT -> "心跳模式"
+            else -> "普通模式"
+        }
+        val remainMin = nextChangeMinutes(settingsNow)
+        val runningTitle = "MiroFlweat · $modeName · ${remainMin}分钟"
+        val destinyTitle = activeDestiny?.let {
+            "MiroFlweat · 命运模式(${DestinyHelper.shortName(it.name)}) · ${remainMin}分钟"
         }
         val title = when {
             activeDestiny != null && contentText.startsWith("定位休眠") ->
-                "MiroFlweat·命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 定位休眠"
+                "MiroFlweat · 命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 定位休眠"
             activeDestiny != null && contentText.startsWith("应用休眠") ->
-                "MiroFlweat·命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 应用休眠"
+                "MiroFlweat · 命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 应用休眠"
             activeDestiny != null && contentText.startsWith("省电休眠") ->
-                "MiroFlweat·命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 省电休眠"
-            contentText.startsWith("定位休眠") -> "${ProcessBridgePrefs.purityModeTitle(mode)} · 定位休眠"
-            contentText.startsWith("应用休眠") -> "${ProcessBridgePrefs.purityModeTitle(mode)} · 应用休眠"
-            contentText.startsWith("省电休眠") -> "${ProcessBridgePrefs.purityModeTitle(mode)} · 省电休眠"
-            contentText.startsWith("命运劫持") -> modeTitle
-            contentText.startsWith("确认") -> modeTitle
-            else -> if (activeDestiny != null) modeTitle else "${ProcessBridgePrefs.purityModeTitle(mode)} · $accessLabel"
+                "MiroFlweat · 命运模式(${DestinyHelper.shortName(activeDestiny.name)}) · 省电休眠"
+            contentText.startsWith("定位休眠") -> "MiroFlweat · $modeName · 定位休眠"
+            contentText.startsWith("应用休眠") -> "MiroFlweat · $modeName · 应用休眠"
+            contentText.startsWith("省电休眠") -> "MiroFlweat · $modeName · 省电休眠"
+            contentText.startsWith("命运劫持") -> destinyTitle ?: runningTitle
+            contentText.startsWith("确认") -> destinyTitle ?: runningTitle
+            else -> destinyTitle ?: runningTitle
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
@@ -826,14 +832,49 @@ private suspend fun handleAddAvoidHere() {
         return builder.build()
     }
 
-    private fun currentAccessLabel(): String = runCatching {
-        kotlinx.coroutines.runBlocking {
-            val s = SettingsRepository(applicationContext).settingsFlow.first()
-            com.kers.killove.jhsy.util.AccessMode.label(
-                com.kers.killove.jhsy.util.AccessMode.kind(applicationContext, s)
-            )
+    /** 同步读取当前设置（通知构建用） */
+    private fun currentSettingsOrNull(): AppSettings? = runCatching {
+        kotlinx.coroutines.runBlocking { SettingsRepository(applicationContext).settingsFlow.first() }
+    }.getOrNull()
+
+    /** 距离下次自动更换还剩多少分钟（无记录时按间隔估算） */
+    private fun nextChangeMinutes(s: AppSettings?): Int {
+        val fallback = ProcessBridgePrefs.intervalMinutes(this).coerceIn(5, 240)
+        val intervalBase = s?.intervalMinutes ?: fallback
+        val dataSaver = s?.dataSaverEnabled == true
+        val interval = DataSaverBudget.effectiveIntervalMinutes(this, intervalBase, dataSaver)
+            .coerceIn(1, 240)
+        return try {
+            val last = maxOf(ProcessBridgePrefs.lastChangeAt(this), s?.lastChangeAt ?: 0L)
+            if (last <= 0L) interval
+            else kotlin.math.ceil((last + interval * 60_000L - System.currentTimeMillis()) / 60_000.0)
+                .toInt().coerceAtLeast(0)
+        } catch (_: Exception) {
+            interval
         }
-    }.getOrDefault("系统直连")
+    }
+
+    /** 正常运行正文：状态 English(中文) + 下次桌面/锁屏用词（未开壁纸隔离只显示一行） */
+    private fun buildNormalRunningText(s: AppSettings): String {
+        val sb = StringBuilder("Running · Auto change on (运行中 · 自动更换已开启)")
+        val snap = runCatching { ProcessBridgePrefs.readJumpKeywords(this) }.getOrNull()
+        val list = snap?.keywords?.takeIf { it.isNotEmpty() } ?: s.jumpKeywords
+        if (list.isNotEmpty()) {
+            val n = list.size
+            val idx = ((snap?.index ?: 0).mod(n))
+            val home = list[idx]
+            if (home.isNotBlank()) {
+                sb.append("\nNext desktop word: ").append(home).append(" (下次桌面用词)")
+            }
+            if (s.isolateHomeLock && n > 1) {
+                val lock = list[(idx + 1).mod(n)]
+                if (lock.isNotBlank()) {
+                    sb.append("\nNext lock screen word: ").append(lock).append(" (下次锁屏用词)")
+                }
+            }
+        }
+        return sb.toString()
+    }
 
     override fun onDestroy() {
         loopJob?.cancel()

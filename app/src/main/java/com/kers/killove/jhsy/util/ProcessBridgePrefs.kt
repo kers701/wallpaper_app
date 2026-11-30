@@ -500,9 +500,9 @@ fun writeDestiny(context: Context, enabled: Boolean, rulesJson: String) {
     }
 
     fun purityModeTitle(mode: String): String = when (mode) {
-        MODE_HEALTH -> "MiroFlweat·健康模式"
-        MODE_HEARTBEAT -> "MiroFlweat·心跳模式"
-        else -> "MiroFlweat·普通模式"
+        MODE_HEALTH -> "MiroFlweat · 健康模式"
+        MODE_HEARTBEAT -> "MiroFlweat · 心跳模式"
+        else -> "MiroFlweat · 普通模式"
     }
 
     /** 按钮显示「下一模式」名称 */
