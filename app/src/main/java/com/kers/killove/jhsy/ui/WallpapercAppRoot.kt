@@ -56,6 +56,7 @@ import com.kers.killove.jhsy.ui.screens.ProxyNodesScreen
 import com.kers.killove.jhsy.ui.screens.AiProvidersScreen
 import com.kers.killove.jhsy.ui.screens.AiModelGroupScreen
 import com.kers.killove.jhsy.ui.screens.AiProjectGroupsScreen
+import com.kers.killove.jhsy.ui.screens.DiagnosticsScreen
 import com.kers.killove.jhsy.ui.screens.ApiKeysScreen
 import com.kers.killove.jhsy.ui.screens.FallbackUrlsScreen
 
@@ -367,6 +368,7 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 onOpenAiProviders = { nav.navigate("ai_providers") },
                                 onOpenAiModels = { nav.navigate("ai_models") },
                                 onOpenAiProjectGroups = { nav.navigate("ai_projects") },
+                                onOpenDiagnostics = { nav.navigate("diagnostics") },
                                 onOpenApiKeys = { nav.navigate("api_keys") },
                                 onOpenFallbackUrls = { nav.navigate("fallback_urls") },
                                 onCheckUpdate = { runManualUpdateCheck() }
@@ -420,6 +422,16 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                         }
                         composable("ai_projects") {
                             AiProjectGroupsScreen(vm, onBack = { nav.popBackStack() })
+                        }
+                        composable("diagnostics") {
+                            DiagnosticsScreen(
+                                vm,
+                                onBack = { nav.popBackStack() },
+                                onOpenSettings = { key ->
+                                    vm.requestSettingsSection(key)
+                                    if (!nav.popBackStack("settings", false)) nav.navigate("settings")
+                                }
+                            )
                         }
                         composable("api_keys") {
                             ApiKeysScreen(vm, onBack = { nav.popBackStack() })

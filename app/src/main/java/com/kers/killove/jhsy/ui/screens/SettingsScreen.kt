@@ -112,6 +112,7 @@ fun SettingsScreen(
     onOpenAiProviders: () -> Unit = {},
     onOpenAiModels: () -> Unit = {},
     onOpenAiProjectGroups: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
     onOpenFallbackUrls: () -> Unit = {},
     onCheckUpdate: () -> Unit = {}
@@ -206,6 +207,23 @@ fun SettingsScreen(
         settingsScope.launch {
             kotlinx.coroutines.delay(80)
             settingsScroll.animateScrollTo((sectionOffsets[key] ?: 0).coerceAtLeast(0))
+        }
+    }
+
+    // 从「检测与修复」点「去修复」跳回来：展开并滚动到对应分区
+    val pendingJumpSection by vm.settingsJumpSection.collectAsState()
+    LaunchedEffect(pendingJumpSection) {
+        val key = pendingJumpSection ?: return@LaunchedEffect
+        vm.consumeSettingsJumpSection()
+        openSection = key
+        showSettingsSearch = false
+        repeat(10) {
+            kotlinx.coroutines.delay(80)
+            val y = sectionOffsets[key]
+            if (y != null) {
+                settingsScroll.animateScrollTo(y.coerceAtLeast(0))
+                return@LaunchedEffect
+            }
         }
     }
     var powerTh by remember(settings.powerSaveBatteryThreshold) { mutableIntStateOf(settings.powerSaveBatteryThreshold) }
@@ -1864,6 +1882,23 @@ fun SettingsScreen(
             Text("凭证仅存哈希；临时解锁 5 分钟后自动重新锁定，进程重启后需重新解锁", style = MaterialTheme.typography.bodySmall)
         }
 
+        }
+
+        Box(Modifier.onGloballyPositioned { c -> sectionOffsets["diag"] = c.positionInParent().y.toInt() }) { }
+        CollapsibleSection(
+            title = "检测与修复",
+            expanded = openSection == "diag",
+            onToggle = { toggleSection("diag") }
+        ) {
+            Text(
+                "逐项检测基础设定 / 权限 / 网络 / API / 兜底 / 密钥令牌 / 智能翻译链路等；" +
+                    "异常项可一键跳转到对应设置，也可把检测报告交给 AI（项目组「异常修复」）给出建议与修复方案。",
+                style = MaterialTheme.typography.bodySmall
+            )
+            ThemeOutlinedButton(
+                onClick = onOpenDiagnostics,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("打开检测与修复…") }
         }
 
         Box(Modifier.onGloballyPositioned { c -> sectionOffsets["backup"] = c.positionInParent().y.toInt(); sectionOffsets["cache"] = c.positionInParent().y.toInt() }) { }

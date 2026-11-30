@@ -9,7 +9,9 @@ enum class AiFeature(val code: String, val label: String) {
     PAST_LIFE("past_life", "前世今生"),
     NATURAL_LAW("natural_law", "自然法则"),
     TRANSLATE("translate", "智能翻译"),
-    GENERAL("general", "通用/检测");
+    GENERAL("general", "通用/检测"),
+    /** 检测与修复页的 AI 诊断（异常报告 → 建议与修复方案） */
+    REPAIR("repair", "异常修复");
 
     companion object {
         fun fromCode(c: String): AiFeature? = entries.find { it.code == c }
@@ -328,6 +330,19 @@ object AiRouter {
                 if (p == null) null else Endpoint(p, m)
             }
         if (ordered.isNotEmpty()) return ordered
+
+        // 异常修复未单独配置模型时，沿用「通用/检测」的默认与兜底顺序
+        if (feature == AiFeature.REPAIR) {
+            val generalCfg = projectGroups(s).find { it.featureCode == AiFeature.GENERAL.code }
+            val general = generalCfg?.orderedModelIds().orEmpty()
+                .mapNotNull { byId[it] }
+                .filter { it.isUsable(now) }
+                .mapNotNull { m ->
+                    val p = providerMap[m.providerId] ?: providerMap.values.firstOrNull()
+                    if (p == null) null else Endpoint(p, m)
+                }
+            if (general.isNotEmpty()) return general
+        }
 
         // 兜底：项目组尚未配置，或引用的模型全部失效时，沿用旧的「覆盖 + 优先级」逻辑
         return all

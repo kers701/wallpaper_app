@@ -1426,6 +1426,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _settingsJumpSection = MutableStateFlow<String?>(null)
+    val settingsJumpSection: StateFlow<String?> = _settingsJumpSection.asStateFlow()
+
+    /** 从「检测与修复」跳回设置页时指定要展开并滚动到的分区 */
+    fun requestSettingsSection(section: String) {
+        _settingsJumpSection.value = section
+    }
+
+    fun consumeSettingsJumpSection(): String? {
+        val key = _settingsJumpSection.value
+        _settingsJumpSection.value = null
+        return key
+    }
+
     fun saveAiModels(list: List<AiModelEntry>) {
         viewModelScope.launch {
             var next = settings.value.copy(aiModelsJson = AiConfigCodec.modelsToJson(list))
