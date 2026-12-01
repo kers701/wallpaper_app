@@ -902,16 +902,12 @@ private suspend fun handleAddAvoidHere() {
             .filter { it.isNotEmpty() }
             .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
 
-    /** 正常运行正文：显示当前壁纸中文标签（桌面一行，开启壁纸隔离时再显示锁屏一行） */
+    /** 正常运行正文：始终两行；未开桌面锁屏隔离时锁屏标签与桌面一致 */
     private fun buildNormalRunningText(s: AppSettings): String {
         val snap = CurrentWallpaperTagStore.load(this)
         val desktop = snap.desktop.ifBlank { "[获取中]" }
         val lock = snap.lock.ifBlank { desktop }
-        val sb = StringBuilder("当前桌面壁纸:$desktop")
-        if (s.isolateHomeLock) {
-            sb.append("\n当前锁屏壁纸:").append(lock)
-        }
-        return sb.toString()
+        return "当前桌面壁纸:$desktop\n当前锁屏壁纸:$lock"
     }
 
     override fun onDestroy() {
