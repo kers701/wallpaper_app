@@ -9,7 +9,10 @@ data class ProcessSpec(
     val title: String,
     val role: String,
     val trigger: String,
-    val stopHow: String
+    val stopHow: String,
+    /** 该进程为「用完即停」的服务进程时，用服务是否在跑来判定在线（避免进程被系统缓存误显示在线） */
+    val serviceClass: String? = null,
+    val serviceOnly: Boolean = false
 )
 
 /**
@@ -40,14 +43,18 @@ object ProcessRegistry {
                 "手动更换进程",
                 "只执行一次「立即更换」，换完即退出，不参与定时调度。",
                 "点「立即更换」或通知里的更换按钮",
-                "更换完成自动退出，无需手动"
+                "更换完成自动退出，无需手动",
+                serviceClass = "com.kers.killove.jhsy.service.ManualChangeService",
+                serviceOnly = true
             ),
             ProcessSpec(
                 "$pkg:translate",
                 "翻译子进程 · 即用即停",
                 "关键词翻译（普通翻译 / 智能模型 / 双通道），独立进程执行，不阻塞换图与界面。",
                 "需要翻译关键词时自动拉起（设置刷新、换图、失败自动重试）",
-                "任务完成即 stopSelf 退出，不驻留；系统内存回收也会结束"
+                "任务完成即 stopSelf 并结束进程，不驻留",
+                serviceClass = "com.kers.killove.jhsy.service.TranslationService",
+                serviceOnly = true
             )
         )
     }
@@ -58,9 +65,17 @@ object ProcessRegistry {
         val current = AppProcess.name()
         val running = runCatching { am?.runningAppProcesses }.getOrNull()
         val names = running?.map { it.processName }?.toSet()
+        // 仅返回调用方自己的服务（含跨进程的 :manual / :translate）
+        val services = runCatching { am?.getRunningServices(Int.MAX_VALUE) }.getOrNull()
         return specs(context).associate { spec ->
+            val serviceRunning = services?.any { info ->
+                info.service?.className == spec.serviceClass
+            }
             val online: Boolean? = when {
                 spec.processName == current -> true
+                spec.serviceOnly && serviceRunning != null -> serviceRunning
+                spec.serviceOnly && names == null -> null
+                spec.serviceOnly -> spec.processName in names.orEmpty()
                 names == null -> null
                 else -> spec.processName in names
             }

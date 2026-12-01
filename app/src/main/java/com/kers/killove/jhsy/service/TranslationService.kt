@@ -77,10 +77,19 @@ class TranslationService : Service() {
         return START_NOT_STICKY
     }
 
-    /** 所有任务处理完就停掉自己，进程不驻留 */
+    /** 所有任务处理完就停掉自己并结束进程，避免被系统缓存而显示「在线」/驻留 */
     private fun maybeStop() {
         val idle = synchronized(pendingLock) { pendingJobs <= 0 }
-        if (idle) runCatching { stopSelf() }
+        if (!idle) return
+        runCatching { stopSelf() }
+        runCatching {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                val stillIdle = synchronized(pendingLock) { pendingJobs <= 0 }
+                if (stillIdle) {
+                    runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
+                }
+            }, 400L)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
