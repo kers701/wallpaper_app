@@ -29,7 +29,9 @@ data class WallpaperEntity(
     /** 本次搜索使用的关键词（Wallhaven 时有意义） */
     val keyword: String = "",
     /** 手动/自动触发 */
-    val triggerType: String = "auto"
+    val triggerType: String = "auto",
+    /** 中文标签，如 [动漫-角色扮演]（下载成功时生成） */
+    val tag: String = ""
 )
 
 @Dao
@@ -74,7 +76,7 @@ interface WallpaperDao {
 
 @Database(
     entities = [WallpaperEntity::class, SearchPageCacheEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class WallpaperDatabase : RoomDatabase() {
@@ -119,6 +121,12 @@ abstract class WallpaperDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wallpaper_records ADD COLUMN tag TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): WallpaperDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -126,7 +134,7 @@ abstract class WallpaperDatabase : RoomDatabase() {
                     WallpaperDatabase::class.java,
                     "wallpaperc.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

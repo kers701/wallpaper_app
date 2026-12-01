@@ -25,6 +25,7 @@ import com.kers.killove.jhsy.domain.AppSettings
 import com.kers.killove.jhsy.domain.TranslateProvider
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
+import com.kers.killove.jhsy.util.CurrentWallpaperTagStore
 import com.kers.killove.jhsy.util.KeywordZhCacheStore
 import com.kers.killove.jhsy.util.AppProcess
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
@@ -901,28 +902,16 @@ private suspend fun handleAddAvoidHere() {
             .filter { it.isNotEmpty() }
             .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
 
-    /** 正常运行正文：只显示下次用词「关键词(翻译)」；开启壁纸隔离时桌面一行、锁屏一行 */
+    /** 正常运行正文：显示当前壁纸中文标签（桌面一行，开启壁纸隔离时再显示锁屏一行） */
     private fun buildNormalRunningText(s: AppSettings): String {
-        val snap = runCatching { ProcessBridgePrefs.readJumpKeywords(this) }.getOrNull()
-        val list = snap?.keywords?.takeIf { it.isNotEmpty() } ?: s.jumpKeywords
-        if (list.isEmpty()) return "Running · Auto change on (运行中 · 自动更换已开启)"
-        val zhMap = runCatching { KeywordZhCacheStore.load(this).map }.getOrDefault(emptyMap())
-        fun fmt(raw: String): String {
-            val word = capitalizeWords(raw)
-            val zh = zhMap[raw.trim()]?.trim().orEmpty()
-            return if (zh.isNotEmpty()) "$word($zh)" else word
+        val snap = CurrentWallpaperTagStore.load(this)
+        val desktop = snap.desktop.ifBlank { "[获取中]" }
+        val lock = snap.lock.ifBlank { desktop }
+        val sb = StringBuilder("当前桌面壁纸:$desktop")
+        if (s.isolateHomeLock) {
+            sb.append("\n当前锁屏壁纸:").append(lock)
         }
-        val n = list.size
-        val idx = (snap?.index ?: 0).mod(n)
-        val home = list[idx].trim()
-        val lines = mutableListOf<String>()
-        if (home.isNotEmpty()) lines += fmt(home)
-        if (s.isolateHomeLock && n > 1) {
-            val lock = list[(idx + 1).mod(n)].trim()
-            if (lock.isNotEmpty()) lines += fmt(lock)
-        }
-        return if (lines.isEmpty()) "Running · Auto change on (运行中 · 自动更换已开启)"
-        else lines.joinToString("\n")
+        return sb.toString()
     }
 
     override fun onDestroy() {

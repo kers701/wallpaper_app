@@ -117,6 +117,9 @@ fun HistoryScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                                 "来源: ${item.source.ifBlank { "—" }} · 类别: ${item.category} · 纯度: ${item.purity}",
                                 color = textColor
                             )
+                            if (item.tag.isNotBlank()) {
+                                Text("标签: ${item.tag}", color = textColor)
+                            }
                             if (item.source == "wallhaven" || item.keyword.isNotBlank()) {
                                 val kw = item.keyword.ifBlank { "（未使用关键词）" }
                                 val zh = historyZh[item.keyword]

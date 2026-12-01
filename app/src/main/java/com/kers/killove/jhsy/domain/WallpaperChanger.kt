@@ -22,6 +22,9 @@ import com.kers.killove.jhsy.data.translate.KeywordTranslator
 import com.kers.killove.jhsy.util.PastLifeAi
 import com.kers.killove.jhsy.util.PastLifeStore
 import com.kers.killove.jhsy.util.RunLog
+import com.kers.killove.jhsy.util.WallpaperTag
+import com.kers.killove.jhsy.util.CurrentWallpaperTagStore
+import com.kers.killove.jhsy.util.KeywordZhCacheStore
 import com.kers.killove.jhsy.util.LocationHelper
 import com.kers.killove.jhsy.util.DestinyHelper
 import com.kers.killove.jhsy.util.AiOneShot
@@ -338,10 +341,19 @@ class WallpaperChanger(
         }
 
         val category = api.nextCategory(settings)
-        val keyword = forceKeyword ?: pickKeyword(settings, offset = 0)
+        // 跃升模式：按 wallpaperc 的 5 种逻辑轮换搜索词（不改变跃迁/湮灭/虚妄列表本身）
+        val leapSelection = if (settings.leapModeEnabled && settings.useKeywords && forceKeyword == null) {
+            runCatching {
+                com.kers.killove.jhsy.util.LeapKeywordSelector.select(context, settings)
+            }.getOrNull()
+        } else null
+        val keyword = forceKeyword ?: leapSelection?.query ?: pickKeyword(settings, offset = 0)
+        val annihilationKeyword = if (leapSelection != null) {
+            pickKeyword(settings, offset = 0) ?: keyword
+        } else keyword
         // 选中后立刻记入湮灭（同词幂等）；隔离外层已记时此处只刷新时间
         if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
-            if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, keyword)) {
+            if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, annihilationKeyword)) {
                 settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
                 RunLog.i(context, "annihilation force clear at 777 (pick)")
             }
@@ -394,7 +406,7 @@ class WallpaperChanger(
         if (candidates.isNotEmpty()) {
             val item = pickCandidate(candidates, excludeIds)
             if (item != null) {
-                when (val r = downloadAndSet(item, settings, category, fromWallhaven, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
+                when (val r = downloadAndSet(item, settings, category, fromWallhaven, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter, tagZhOverride = leapSelection?.zhTag)) {
                     is ChangeResult.Success -> return r
                     is ChangeResult.Failure -> lastError = "Wallhaven 下载失败: ${r.message}"
                 }
@@ -407,7 +419,7 @@ class WallpaperChanger(
                 ).filter { it.id !in excludeIds }
                 val alt = pickCandidate(more, excludeIds)
                 if (alt != null) {
-                    when (val r = downloadAndSet(alt, settings, category, true, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
+                    when (val r = downloadAndSet(alt, settings, category, true, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter, tagZhOverride = leapSelection?.zhTag)) {
                         is ChangeResult.Success -> return r
                         is ChangeResult.Failure -> lastError = "Wallhaven 下载失败: ${r.message}"
                     }
@@ -520,8 +532,18 @@ class WallpaperChanger(
                 fileSize = size,
                 source = "local",
                 keyword = "",
-                triggerType = currentTrigger.code
+                triggerType = currentTrigger.code,
+                tag = WallpaperTag.build("local", "本地兜底")
             )
+        )
+        CurrentWallpaperTagStore.save(
+            context,
+            when (target) {
+                WallpaperTarget.Lock -> "lock"
+                WallpaperTarget.Both -> "both"
+                else -> "home"
+            },
+            WallpaperTag.build("local", "本地兜底")
         )
         applyRetentionPolicy(settings)
         OverviewCacheStore.update(context, target, file)
@@ -544,6 +566,28 @@ class WallpaperChanger(
         )
     }
 
+    /** 生成本次壁纸中文标签：[分类-翻译标签]；优先跃升模式给的组合标签，其次翻译缓存/即时翻译 */
+    private suspend fun resolveTag(
+        settings: AppSettings,
+        category: String,
+        keyword: String?,
+        zhOverride: String?
+    ): String {
+        val direct = zhOverride?.trim().orEmpty()
+        if (direct.isNotEmpty()) return WallpaperTag.build(category, direct)
+
+        val kw = keyword?.trim().orEmpty()
+        if (kw.isEmpty()) return WallpaperTag.build(category, null)
+
+        val cached = runCatching { KeywordZhCacheStore.load(context).map[kw]?.trim() }.getOrNull()
+        if (!cached.isNullOrEmpty()) return WallpaperTag.build(category, cached)
+
+        val z = runCatching {
+            KeywordTranslator().translateList(listOf(kw), settings)[kw]?.trim()
+        }.getOrNull()
+        return WallpaperTag.build(category, z)
+    }
+
     private suspend fun downloadAndSet(
         item: WallpaperItem,
         settings: AppSettings,
@@ -554,7 +598,8 @@ class WallpaperChanger(
         advanceKeyword: Boolean,
         countChange: Boolean = true,
         touchScheduleClock: Boolean = true,
-        skipJumpFilter: Boolean = false
+        skipJumpFilter: Boolean = false,
+        tagZhOverride: String? = null
     ): ChangeResult {
         val dir = File(context.filesDir, "wallpapers").apply { mkdirs() }
         val targetSuffix = when (target) {
@@ -593,12 +638,26 @@ class WallpaperChanger(
         }
         onProgress(1f, "完成")
 
-        val fileSize = finalFile.length()
+        // 下载成功即生成中文标签，并直接用标签命名缓存文件
+        val tag = resolveTag(settings, category, usedKeyword, tagZhOverride)
+        val useFile = if (item.source != "local") {
+            runCatching {
+                val tagFile = WallpaperTag.tagFile(dir, tag, item.id, targetSuffix)
+                if (finalFile.absolutePath != tagFile.absolutePath) {
+                    finalFile.copyTo(tagFile, overwrite = true)
+                    finalFile.delete()
+                }
+                tagFile
+            }.getOrDefault(finalFile)
+        } else {
+            finalFile
+        }
+        val fileSize = useFile.length()
         val kwRecord = if (item.source == "wallhaven") (usedKeyword ?: "") else ""
         dao.insert(
             WallpaperEntity(
                 id = "${item.id}_${target.name}",
-                path = finalFile.absolutePath,
+                path = useFile.absolutePath,
                 category = item.category,
                 purity = item.purity,
                 sourceUrl = item.pathUrl,
@@ -608,9 +667,11 @@ class WallpaperChanger(
                 fileSize = fileSize,
                 source = item.source,
                 keyword = kwRecord,
-                triggerType = currentTrigger.code
+                triggerType = currentTrigger.code,
+                tag = tag
             )
         )
+        CurrentWallpaperTagStore.save(context, targetSuffix, tag)
         applyRetentionPolicy(settings)
 
         if (settings.categoryMode == CategoryMode.Rotate) {
@@ -852,7 +913,8 @@ class WallpaperChanger(
             WallpaperTarget.Lock -> "lock"
             WallpaperTarget.Both -> "both"
         }
-        val finalFile = File(dir, "${slot.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_$targetSuffix.jpg")
+        val tag = resolveTag(settings, slot.category, slot.keyword.takeIf { it.isNotBlank() }, null)
+        val finalFile = WallpaperTag.tagFile(dir, tag, slot.id, targetSuffix)
         runCatching {
             if (file.absolutePath != finalFile.absolutePath) {
                 file.copyTo(finalFile, overwrite = true)
@@ -873,9 +935,11 @@ class WallpaperChanger(
                 fileSize = fileSize,
                 source = slot.source,
                 keyword = slot.keyword,
-                triggerType = currentTrigger.code
+                triggerType = currentTrigger.code,
+                tag = tag
             )
         )
+        CurrentWallpaperTagStore.save(context, targetSuffix, tag)
         applyRetentionPolicy(settings)
         if (advanceKeyword && settings.useKeywords && settings.activeKeywords().isNotEmpty()) {
             advanceKeywordIndex(settings, steps = 1)

@@ -235,6 +235,7 @@ fun SettingsScreen(
     var pastLifeSplit by remember(settings.pastLifeIsolateSplit) { mutableStateOf(settings.pastLifeIsolateSplit) }
     var aiOn by remember(settings.aiEnabled) { mutableStateOf(settings.aiEnabled) }
     var transAiMode by remember(settings.translateAiMode) { mutableStateOf(settings.translateAiMode) }
+    var leapMode by remember(settings.leapModeEnabled) { mutableStateOf(settings.leapModeEnabled) }
     var dualTrans by remember(settings.dualChannelTranslate) { mutableStateOf(settings.dualChannelTranslate) }
     var quotaUsed by remember(dualTrans, settings.modelTranslateDailyLimit) {
         mutableIntStateOf(TranslationQuota.usedToday())
@@ -493,6 +494,7 @@ fun SettingsScreen(
                                             forceLocalMode = forceLocal,
                                             localFallbackDir = localDir.trim(),
                                             localFallbackDirUri = localDirUri,
+                                            leapModeEnabled = leapMode,
                                             localFallbackUseCache = localFbCache,
                                             localFallbackCacheSkipNewest = localFbSkip,
                                             locationAvoidEnabled = locAvoid,
@@ -924,6 +926,19 @@ fun SettingsScreen(
             expanded = openSection == "keys" || openSection == "kw",
             onToggle = { toggleSection("keys") }
         ) {
+        RowSwitch(
+            title = "跃升模式（关键词 5 态轮换）",
+            checked = leapMode && !dumpHijack,
+            enabled = !dumpHijack,
+            onChecked = { if (!dumpHijack) leapMode = it }
+        )
+        Text(
+            if (dumpHijack) "已被呆瓜模式劫持（强制关闭）"
+            else "开启后优先用跃迁/本地关键词，按 wallpaperc 的 5 种选取逻辑轮换：单→双→重组→杀伐→征服；" +
+                "只影响本次搜索词与中文标签，不改变跃迁/湮灭/虚妄列表本身。",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (dumpHijack) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+        )
         if (keysVisible) {
             val n = settings.apiKeys.count { it.isNotBlank() }
             Text(
