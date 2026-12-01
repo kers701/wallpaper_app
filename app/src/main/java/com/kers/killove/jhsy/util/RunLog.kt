@@ -9,7 +9,7 @@ import java.util.Locale
 /**
  * 运行日志：写入 filesDir/run.log。
  * 学习 wallpaperc 的日志颗粒度：关闭 / 错误 / 警告 / 信息 / 调试，一行格式：
- * `yyyy-MM-dd HH:mm:ss.SSS | [信息] 内容`
+ * `yyyy-MM-dd HH:mm:ss | [信息] 内容`
  */
 object RunLog {
 
@@ -129,7 +129,7 @@ object RunLog {
     private fun appendRaw(context: Context, message: String) {
         try {
             val f = logFile(context)
-            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
             val line = "$ts | $message\n"
             f.appendText(line, Charsets.UTF_8)
             // 超过「最大保留行数」的估算体积时按行裁剪，只保留尾部

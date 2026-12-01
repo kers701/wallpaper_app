@@ -1,6 +1,9 @@
 package com.kers.killove.jhsy.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,9 +32,13 @@ import androidx.compose.ui.unit.sp
 import com.kers.killove.jhsy.ui.LocalUiTextColor
 import com.kers.killove.jhsy.util.RunLog
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 运行日志查看页：显示 filesDir/run.log 的尾部内容，每 3 秒自动刷新。
+ * 支持实时切换日志等级、开关记录、清空、导出为文件。
  */
 @Composable
 fun RunLogScreen(onBack: () -> Unit) {
@@ -37,16 +46,44 @@ fun RunLogScreen(onBack: () -> Unit) {
     val textColor = LocalUiTextColor.current
     var tick by remember { mutableIntStateOf(0) }
     var lines by remember { mutableStateOf(RunLog.tailLines(context)) }
+    var level by remember { mutableStateOf(RunLog.level(context)) }
+    var enabled by remember { mutableStateOf(RunLog.isLogEnabled(context)) }
+    var levelMenu by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            note = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    val f = RunLog.logFile(context)
+                    if (f.isFile) {
+                        f.inputStream().use { it.copyTo(out) }
+                    } else {
+                        out.write("（暂无日志）\n".toByteArray())
+                    }
+                }
+                "已导出日志"
+            }.getOrElse { "导出失败：${it.message}" }
+        }
+    }
+
+    fun refresh() {
+        lines = RunLog.tailLines(context)
+        tick++
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
             delay(3000L)
             lines = RunLog.tailLines(context)
+            enabled = RunLog.isLogEnabled(context)
             tick++
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -56,25 +93,73 @@ fun RunLogScreen(onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text("返回", color = textColor) }
         }
         Text(
-            if (RunLog.isLogEnabled(context)) {
-                "记录中 · 当前级别：${RunLog.level(context).label} · 每 3 秒自动刷新"
+            if (enabled && level != RunLog.Level.Off) {
+                "记录中 · 当前级别：${level.label} · 每 3 秒自动刷新"
             } else {
-                "日志记录已关闭（可在 设置 → 运行日志 中开启）"
+                "日志记录已关闭（可在这里打开或切换级别）"
             },
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.75f)
         )
+
+        // 等级切换 + 记录开关（实时生效）
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ThemeOutlinedButton(onClick = { levelMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("日志等级：${level.label} ▾")
+                }
+                DropdownMenu(expanded = levelMenu, onDismissRequest = { levelMenu = false }) {
+                    RunLog.Level.entries.forEach { lv ->
+                        DropdownMenuItem(
+                            text = { Text(lv.label) },
+                            onClick = {
+                                levelMenu = false
+                                level = lv
+                                RunLog.setLevel(context, lv)
+                                if (lv != RunLog.Level.Off && !RunLog.isLogEnabled(context)) {
+                                    RunLog.setLogEnabled(context, true)
+                                }
+                                enabled = RunLog.isLogEnabled(context)
+                                note = "日志等级已切换为：${lv.label}"
+                                refresh()
+                            }
+                        )
+                    }
+                }
+            }
+            ThemeOutlinedButton(onClick = {
+                enabled = !enabled
+                RunLog.setLogEnabled(context, enabled)
+                if (enabled && level == RunLog.Level.Off) {
+                    level = RunLog.Level.Info
+                    RunLog.setLevel(context, level)
+                }
+                note = if (enabled) "日志记录已开启" else "日志记录已关闭"
+                refresh()
+            }, modifier = Modifier.weight(1f)) {
+                Text(if (enabled) "记录：开" else "记录：关")
+            }
+        }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThemeOutlinedButton(onClick = {
-                lines = RunLog.tailLines(context)
-                tick++
+                refresh()
+                note = "已刷新"
             }, modifier = Modifier.weight(1f)) { Text("刷新") }
             ThemeOutlinedButton(onClick = {
                 RunLog.clear(context)
-                lines = RunLog.tailLines(context)
-                tick++
-            }, modifier = Modifier.weight(1f)) { Text("清空日志") }
+                refresh()
+                note = "日志已清空"
+            }, modifier = Modifier.weight(1f)) { Text("清空") }
+            ThemeOutlinedButton(onClick = {
+                val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                exportLauncher.launch("run_log_$ts.txt")
+            }, modifier = Modifier.weight(1f)) { Text("导出日志") }
         }
+        if (note.isNotBlank()) {
+            Text(note, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.85f))
+        }
+
         Column(
             Modifier
                 .fillMaxWidth()
