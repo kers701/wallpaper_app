@@ -120,7 +120,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { s ->
                 ProxyHttp.applySettings(s)
-                refreshJumpTranslation(s)
+                scheduleJumpTranslation()
             }
         }
         // 定期从时钟文件 / bridge 同步 last_change 回 DataStore（不依赖进程内存联动）
@@ -164,7 +164,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 naturalLawRetainedKeywords = snap.retained.ifEmpty { settings.value.naturalLawRetainedKeywords },
                 naturalLawRecommendedKeywords = snap.recommended.ifEmpty { settings.value.naturalLawRecommendedKeywords }
             )
-            refreshJumpTranslation(s)
+            scheduleJumpTranslation(2_500L)
         }
     }
 
@@ -251,56 +251,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var jumpTranslateRetryJob: Job? = null
     private var jumpTranslateRetryRound = 0
     private var jumpTranslateRetryCycle = 0L
+    private var jumpTranslateDebounceJob: Job? = null
+    private var jumpTranslateFirstRun = true
+
+    /**
+     * 等关键词列表稳定后再翻译：一次换图里跃迁词可能更新多次，
+     * 立即翻译会翻到一半又变、浪费额度且最终列表可能没翻译。
+     */
+    private fun scheduleJumpTranslation(delayMs: Long? = null) {
+        jumpTranslateDebounceJob?.cancel()
+        val delay = delayMs ?: if (jumpTranslateFirstRun) 800L else 5_000L
+        jumpTranslateFirstRun = false
+        jumpTranslateDebounceJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(delay)
+            runCatching { refreshJumpTranslation(settings.value) }
+        }
+    }
 
     private suspend fun refreshJumpTranslation(s: AppSettings) {
         val ctx = getApplication<Application>()
-        // 周期 = 壁纸设置完成时间戳（到下一次设置完成为止）
         val cycleId = maxOf(
             s.lastChangeAt,
             ProcessBridgePrefs.effectiveLastChangeAt(ctx)
         ).let { if (it > 0L) it else 0L }
-        val anniWords = withContext(Dispatchers.IO) {
-            AnnihilationStore.lastRoundBlocked(ctx)
-        }
-        val illuWords = withContext(Dispatchers.IO) {
-            com.kers.killove.jhsy.util.IllusionStore.lastRoundIllusory(ctx)
-        }
-        if (s.translateProvider.name == "Off" && !s.translateAiMode) {
+        if (s.translateProvider == com.kers.killove.jhsy.domain.TranslateProvider.Off && !s.translateAiMode) {
             _jumpKeywordsZh.value = emptyMap()
             _annihilationZh.value = emptyMap()
             _illusionZh.value = emptyMap()
             return
         }
-        // 同周期复用缓存；壁纸换完进入新周期则清空上周期翻译
-        val cache = withContext(Dispatchers.IO) {
-            val snap = com.kers.killove.jhsy.util.KeywordZhCacheStore.load(ctx)
-            if (cycleId > 0L && snap.cycleId != cycleId) {
-                com.kers.killove.jhsy.util.KeywordZhCacheStore.beginNewCycle(ctx, cycleId)
-                mutableMapOf()
-            } else {
-                snap.map.toMutableMap()
-            }
-        }
         val jumpWords = s.jumpKeywords.map { it.trim() }.filter { it.isNotEmpty() }
-        val need = (jumpWords + anniWords + illuWords)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !cache.containsKey(it) }
-            .distinct()
-        if (need.isNotEmpty()) {
-            val got = translator.translateList(need, s)
-            for ((k, v) in got) {
-                val kk = k.trim()
-                val vv = v.trim()
-                if (kk.isNotEmpty() && vv.isNotEmpty()) cache[kk] = vv
-            }
-            withContext(Dispatchers.IO) {
-                val id = if (cycleId > 0L) cycleId else (
-                    com.kers.killove.jhsy.util.KeywordZhCacheStore.load(ctx).cycleId.takeIf { it > 0L }
-                        ?: System.currentTimeMillis()
-                )
-                com.kers.killove.jhsy.util.KeywordZhCacheStore.save(ctx, id, cache)
-            }
+        val anniWords = withContext(Dispatchers.IO) { AnnihilationStore.lastRoundBlocked(ctx) }
+        val illuWords = withContext(Dispatchers.IO) { com.kers.killove.jhsy.util.IllusionStore.lastRoundIllusory(ctx) }
+
+        // 统一用刷新器：缓存按周期管理，缺失词条交给 :translate 子进程翻译
+        val cache = withContext(Dispatchers.IO) {
+            com.kers.killove.jhsy.data.translate.KeywordTranslationRefresher.refresh(ctx, s)
         }
+
         fun pick(words: List<String>): Map<String, String> =
             words.mapNotNull { w ->
                 val z = cache[w]
@@ -311,6 +299,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _illusionZh.value = if (illuWords.isEmpty()) emptyMap() else pick(illuWords)
 
         // 失败词条自动重试（最多 2 轮，20 秒后），避免偶发失败后再也不翻译
+        val need = (jumpWords + anniWords + illuWords).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val stillMissing = need.filter { !cache.containsKey(it) }
         if (cycleId != jumpTranslateRetryCycle) {
             jumpTranslateRetryCycle = cycleId

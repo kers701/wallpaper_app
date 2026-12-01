@@ -17,10 +17,12 @@ import com.kers.killove.jhsy.MainActivity
 import com.kers.killove.jhsy.R
 import com.kers.killove.jhsy.data.local.WallpaperDatabase
 import com.kers.killove.jhsy.data.prefs.SettingsRepository
+import com.kers.killove.jhsy.data.translate.KeywordTranslationRefresher
 import com.kers.killove.jhsy.data.remote.ProxyHttp
 import com.kers.killove.jhsy.data.remote.WallhavenApi
 import com.kers.killove.jhsy.data.wallpaper.SystemWallpaperSetter
 import com.kers.killove.jhsy.domain.AppSettings
+import com.kers.killove.jhsy.domain.TranslateProvider
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
 import com.kers.killove.jhsy.util.KeywordZhCacheStore
@@ -52,6 +54,7 @@ class WallpaperForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
+    private var translationRefreshJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var lastStatusText: String = "Running · Auto change on (运行中 · 自动更换已开启)"
     /** none | avoid | blacklist | destiny_force — 通知二次确认 */
@@ -64,6 +67,27 @@ class WallpaperForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jhsy:fgs")
             .apply { setReferenceCounted(false) }
+        // 后台也补齐关键词翻译（之前只在主进程/打开 App 时才翻译）
+        scheduleTranslationRefresh()
+    }
+
+    /**
+     * 等跃迁关键词稳定后再翻译：一次换图里列表可能更新多次；
+     * 翻译在 :translate 子进程执行，完成后刷新通知让后台也能看到中文。
+     */
+    private fun scheduleTranslationRefresh() {
+        translationRefreshJob?.cancel()
+        translationRefreshJob = scope.launch {
+            delay(8_000L)
+            val s = runCatching { SettingsRepository(applicationContext).settingsFlow.first() }.getOrNull()
+                ?: return@launch
+            if (s.translateProvider == TranslateProvider.Off && !s.translateAiMode) return@launch
+            runCatching {
+                KeywordTranslationRefresher.refresh(applicationContext, s)
+                lastStatusText = resolveNotificationText(null)
+                refreshNotification(lastStatusText)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -375,6 +399,7 @@ class WallpaperForegroundService : Service() {
                         scheduleDueAlarm(this, changedAt + intervalMs)
                         lastStatusText = resolveNotificationText(null)
                         refreshNotification(lastStatusText)
+                        scheduleTranslationRefresh()
                     } finally {
                         ProcessBridgePrefs.releaseChange(this)
                         releaseWake()
@@ -688,6 +713,7 @@ private suspend fun handleAddAvoidHere() {
             scheduleDueAlarm(this, changedAt + nextInterval * 60_000L)
             lastStatusText = resolveNotificationText(null)
             refreshNotification(lastStatusText)
+            scheduleTranslationRefresh()
         } catch (e: Exception) {
             refreshNotification("补换失败：${e.message}")
         } finally {
