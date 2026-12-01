@@ -116,12 +116,13 @@ fun RunLogScreen(onBack: () -> Unit) {
                             onClick = {
                                 levelMenu = false
                                 level = lv
-                                RunLog.setLevel(context, lv)
                                 if (lv != RunLog.Level.Off && !RunLog.isLogEnabled(context)) {
                                     RunLog.setLogEnabled(context, true)
                                 }
+                                // 切换等级会清空旧日志并按新等级重新生成
+                                RunLog.setLevel(context, lv)
                                 enabled = RunLog.isLogEnabled(context)
-                                note = "日志等级已切换为：${lv.label}"
+                                note = "日志等级已切换为：${lv.label}（旧日志已清空，重新生成）"
                                 refresh()
                             }
                         )
@@ -161,11 +162,14 @@ fun RunLogScreen(onBack: () -> Unit) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.85f))
         }
 
+        val shown = remember(lines, level) {
+            lines.filter { visibleAtLevel(it, level) }.asReversed()
+        }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            if (lines.isEmpty()) {
+            if (shown.isEmpty()) {
                 item { Text("暂无日志", color = textColor.copy(alpha = 0.6f)) }
             } else {
-                items(lines) { line ->
+                items(shown) { line ->
                     Text(
                         line,
                         style = MaterialTheme.typography.bodySmall,
@@ -177,6 +181,11 @@ fun RunLogScreen(onBack: () -> Unit) {
                 }
             }
         }
+        Text(
+            "倒序显示：最新在最上面 · 当前只显示「${level.label}」及以上级别的日志",
+            style = MaterialTheme.typography.bodySmall,
+            color = textColor.copy(alpha = 0.55f)
+        )
     }
 }
 
@@ -187,4 +196,21 @@ private fun logLineColor(line: String): Color = when {
     line.contains("[信息]") -> Color(0xFF2196F3)
     line.contains("[调试]") -> Color(0xFF00BCD4)
     else -> Color(0xFFB0BEC5)
+}
+
+/** 行级别：错误=1、警告=2、信息=3、调试=4、元信息=0（清空/裁剪等行始终显示） */
+private fun lineLevelCode(line: String): Int = when {
+    line.contains("[错误]") -> 1
+    line.contains("[警告]") -> 2
+    line.contains("[信息]") -> 3
+    line.contains("[调试]") -> 4
+    else -> 0
+}
+
+/** 显示页只显示所选等级及更严重级别的日志（选警告→警告+错误；选关闭→全部） */
+private fun visibleAtLevel(line: String, level: RunLog.Level): Boolean {
+    val code = lineLevelCode(line)
+    if (code == 0) return true
+    if (level == RunLog.Level.Off) return true
+    return code <= level.code
 }

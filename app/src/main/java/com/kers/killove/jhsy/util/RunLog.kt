@@ -67,10 +67,12 @@ object RunLog {
 
     fun setLevel(context: Context, level: Level) {
         prefs(context).edit().putInt(KEY_LOG_LEVEL, level.code).apply()
+        // 改变等级即清空旧日志，按新等级重新生成，避免旧级别内容混在显示页里
+        runCatching { logFile(context).writeText("", Charsets.UTF_8) }
         if (level == Level.Off) {
-            appendRaw(context, "log_level=OFF")
+            appendRaw(context, "log_level=OFF（已清空旧日志）")
         } else {
-            appendRaw(context, "log_level=${level.tag}")
+            appendRaw(context, "log_level=${level.tag}（已清空旧日志，按新等级重新生成）")
         }
     }
 
