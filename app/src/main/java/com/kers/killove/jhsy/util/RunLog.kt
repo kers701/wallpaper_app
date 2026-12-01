@@ -21,6 +21,8 @@ object RunLog {
     private const val DEFAULT_MAX_LINES = 2000
     private const val MIN_MAX_LINES = 100
     private const val MAX_MAX_LINES = 20000
+    /** 相同内容日志的去重窗口：窗口内只输出一次，避免刷屏 */
+    private const val DEDUP_WINDOW_MS = 5 * 60 * 1000L
 
     /** 日志等级（数字越大越详细） */
     enum class Level(val code: Int, val label: String, val tag: String) {
@@ -94,13 +96,34 @@ object RunLog {
     fun i(context: Context, message: String) = log(context, Level.Info, message)
     fun d(context: Context, message: String) = log(context, Level.Debug, message)
 
+    /** 相同日志去重：内容 → (本窗口首次出现时间, 已抑制次数)，最多记 500 条 */
+    private val seen = HashMap<String, Pair<Long, Int>>()
+
     private fun log(context: Context, lvl: Level, message: String) {
         if (lvl == Level.Off) return
         if (!isLogEnabled(context)) return
         val configured = level(context)
         if (configured == Level.Off) return
         if (configured.code < lvl.code) return
-        appendRaw(context, "[${lvl.tag}] $message")
+        val now = System.currentTimeMillis()
+        val key = "${lvl.code}|$message"
+        val rec = seen[key]
+        if (rec != null && now - rec.first < DEDUP_WINDOW_MS) {
+            // 相同日志在窗口内重复：不再输出，只累计抑制次数
+            seen[key] = rec.first to (rec.second + 1)
+            return
+        }
+        val suppressed = rec?.second ?: 0
+        seen[key] = now to 0
+        if (seen.size > 500) {
+            val it = seen.entries.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            }
+        }
+        val suffix = if (suppressed > 0) "（此前相同日志已抑制 ${suppressed} 次）" else ""
+        appendRaw(context, "[${lvl.tag}] $message$suffix")
     }
 
     private fun appendRaw(context: Context, message: String) {
