@@ -1,7 +1,12 @@
 package com.kers.killove.jhsy.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -176,7 +182,17 @@ fun RunLogScreen(onBack: () -> Unit) {
             } else {
                 items(shown) { line ->
                     val entry = remember(line) { parseLogLine(line) }
-                    GlassCard {
+                    GlassCard(
+                        modifier = Modifier.pointerInput(line) {
+                            detectTapGestures(onDoubleTap = {
+                                runCatching {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("运行日志", line))
+                                }
+                                Toast.makeText(context, "日志已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                            })
+                        }
+                    ) {
                         Column(
                             Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -211,7 +227,7 @@ fun RunLogScreen(onBack: () -> Unit) {
             }
         }
         Text(
-            "倒序显示：最新在最上面 · 当前只显示「${level.label}」及以上级别的日志",
+            "倒序显示：最新在最上面 · 当前只显示「${level.label}」及以上级别的日志 · 双击日志可复制",
             style = MaterialTheme.typography.bodySmall,
             color = textColor.copy(alpha = 0.55f)
         )
