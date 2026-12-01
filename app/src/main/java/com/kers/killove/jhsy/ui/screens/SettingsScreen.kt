@@ -3,6 +3,7 @@ package com.kers.killove.jhsy.ui.screens
 import android.content.Intent
 import androidx.fragment.app.FragmentActivity
 import com.kers.killove.jhsy.util.BiometricUnlock
+import com.kers.killove.jhsy.util.RunLog
 import com.kers.killove.jhsy.util.SafPaths
 import com.kers.killove.jhsy.util.TranslationQuota
 import com.kers.killove.jhsy.util.TranslationTrace
@@ -115,6 +116,7 @@ fun SettingsScreen(
     onOpenAiModels: () -> Unit = {},
     onOpenAiProjectGroups: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenRunLog: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
     onOpenFallbackUrls: () -> Unit = {},
     onCheckUpdate: () -> Unit = {}
@@ -235,7 +237,6 @@ fun SettingsScreen(
     var pastLifeSplit by remember(settings.pastLifeIsolateSplit) { mutableStateOf(settings.pastLifeIsolateSplit) }
     var aiOn by remember(settings.aiEnabled) { mutableStateOf(settings.aiEnabled) }
     var transAiMode by remember(settings.translateAiMode) { mutableStateOf(settings.translateAiMode) }
-    var leapMode by remember(settings.leapModeEnabled) { mutableStateOf(settings.leapModeEnabled) }
     var dualTrans by remember(settings.dualChannelTranslate) { mutableStateOf(settings.dualChannelTranslate) }
     var quotaUsed by remember(dualTrans, settings.modelTranslateDailyLimit) {
         mutableIntStateOf(TranslationQuota.usedToday())
@@ -382,6 +383,9 @@ fun SettingsScreen(
             vm.importLocalWallpaperUris(uris, localDir, localDirUri)
         }
     }
+    var runLogOn by remember { mutableStateOf(RunLog.isLogEnabled(context)) }
+    var runLogLevel by remember { mutableStateOf(RunLog.level(context)) }
+    var runLogMaxText by remember { mutableStateOf(RunLog.maxLines(context).toString()) }
     var localFbCache by remember(settings.localFallbackUseCache) { mutableStateOf(settings.localFallbackUseCache) }
     var localFbSkip by remember(settings.localFallbackCacheSkipNewest) { mutableIntStateOf(settings.localFallbackCacheSkipNewest) }
     var locAvoid by remember(settings.locationAvoidEnabled) { mutableStateOf(settings.locationAvoidEnabled) }
@@ -494,7 +498,6 @@ fun SettingsScreen(
                                             forceLocalMode = forceLocal,
                                             localFallbackDir = localDir.trim(),
                                             localFallbackDirUri = localDirUri,
-                                            leapModeEnabled = leapMode,
                                             localFallbackUseCache = localFbCache,
                                             localFallbackCacheSkipNewest = localFbSkip,
                                             locationAvoidEnabled = locAvoid,
@@ -926,24 +929,6 @@ fun SettingsScreen(
             expanded = openSection == "keys" || openSection == "kw",
             onToggle = { toggleSection("keys") }
         ) {
-        RowSwitch(
-            title = "跃升模式（关键词 5 态轮换）",
-            checked = leapMode && !dumpHijack,
-            enabled = !dumpHijack,
-            onChecked = {
-                if (!dumpHijack) {
-                    leapMode = it
-                    com.kers.killove.jhsy.util.LeapKeywordSelector.setEnabled(context, it)
-                }
-            }
-        )
-        Text(
-            if (dumpHijack) "已被呆瓜模式劫持（强制关闭）"
-            else "开启后优先用跃迁/本地关键词，按 wallpaperc 的 5 种选取逻辑轮换：单→双→重组→杀伐→征服；" +
-                "只影响本次搜索词与中文标签，不改变跃迁/湮灭/虚妄列表本身。",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (dumpHijack) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-        )
         if (keysVisible) {
             val n = settings.apiKeys.count { it.isNotBlank() }
             Text(
@@ -1980,6 +1965,61 @@ fun SettingsScreen(
             ) { Text("打开检测与修复…") }
         }
 
+        Box(Modifier.onGloballyPositioned { c -> sectionOffsets["log"] = c.positionInParent().y.toInt() }) { }
+        CollapsibleSection(
+            title = "运行日志",
+            expanded = openSection == "log",
+            onToggle = { toggleSection("log") }
+        ) {
+            Text(
+                "记录换图 / 网络 / 翻译 / 服务等运行过程，格式参考 wallpaperc：时间 | [级别] 内容。\n" +
+                    "日志保存在 App 私有目录 run.log，可按等级过滤、限制最多保留行数。",
+                style = MaterialTheme.typography.bodySmall
+            )
+            RowSwitch(
+                title = "记录运行日志",
+                checked = runLogOn,
+                onChecked = {
+                    runLogOn = it
+                    RunLog.setLogEnabled(context, it)
+                }
+            )
+            Text("日志输出等级（越高越详细）", style = MaterialTheme.typography.bodySmall)
+            EnumDropdown(
+                label = "日志级别",
+                items = RunLog.Level.entries,
+                selected = runLogLevel,
+                itemLabel = { it.label },
+                enabled = runLogOn,
+                onSelect = { lv ->
+                    runLogLevel = lv
+                    RunLog.setLevel(context, lv)
+                }
+            )
+            OutlinedTextField(
+                value = runLogMaxText,
+                onValueChange = { v ->
+                    val digits = v.filter { it.isDigit() }.take(5)
+                    runLogMaxText = digits
+                    val n = digits.toIntOrNull()
+                    if (n != null && n in 100..20000 && n != RunLog.maxLines(context)) {
+                        RunLog.setMaxLines(context, n)
+                    }
+                },
+                label = { Text("最大保留行数（100–20000，默认 2000）") },
+                supportingText = { Text("超出后自动裁掉最旧日志，只保留最近 N 行") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeOutlinedButton(onClick = onOpenRunLog, modifier = Modifier.weight(1f)) { Text("查看日志…") }
+                ThemeOutlinedButton(onClick = {
+                    RunLog.clear(context)
+                    runLogMaxText = RunLog.maxLines(context).toString()
+                }, modifier = Modifier.weight(1f)) { Text("清空日志") }
+            }
+        }
+
         Box(Modifier.onGloballyPositioned { c -> sectionOffsets["backup"] = c.positionInParent().y.toInt(); sectionOffsets["cache"] = c.positionInParent().y.toInt() }) { }
         CollapsibleSection(
             title = "数据与缓存",
@@ -2246,6 +2286,8 @@ fun SettingsScreen(
                         "数据与缓存" to "backup",
                         "云同步" to "backup",
                         "缓存与日志" to "cache",
+                        "运行日志" to "log",
+                        "日志" to "log",
                         "关于" to "about",
                         "版本" to "about",
                         "检查更新" to "about",

@@ -67,7 +67,6 @@ fun DiagnosticsScreen(
             DiagItem("ai", "AI 模型连通", "通用/检测项目能否正常回复", "ai") { s -> SelfCheck.aiProvider(s) },
             DiagItem("trans", "智能翻译链路", "开了 AI 翻译却没翻译时先查这里", "trans") { s -> SelfCheck.translation(s) },
             DiagItem("transprovider", "普通翻译", "谷歌 / 微软 / 腾讯等提供商实测（AI 翻译未开时走这里）", "trans") { s -> SelfCheck.translationProvider(s) },
-            DiagItem("leap", "跃升模式", "词库大小 / 轮换档位 / 上次查询词", "keys") { s -> SelfCheck.leapMode(context, s) },
             DiagItem("git", "云同步令牌", "GitHub 令牌是否有效", "backup") { s -> SelfCheck.gitSync(s) },
             DiagItem("local", "本地兜底目录", "目录是否存在、是否有壁纸", "fb") { s -> SelfCheck.localFallback(context, s) },
             DiagItem("amap", "高德 Key", "定位避让使用的地图 Key", "loc") { s -> SelfCheck.amapKey(s) },

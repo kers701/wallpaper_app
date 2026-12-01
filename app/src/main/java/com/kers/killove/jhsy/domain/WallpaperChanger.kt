@@ -341,22 +341,10 @@ class WallpaperChanger(
         }
 
         val category = api.nextCategory(settings)
-        // 跃升模式：按 wallpaperc 的 5 种逻辑轮换搜索词（不改变跃迁/湮灭/虚妄列表本身）
-        val leapSelection = if (
-            com.kers.killove.jhsy.util.LeapKeywordSelector.isEnabled(context, settings) &&
-            settings.useKeywords && forceKeyword == null
-        ) {
-            runCatching {
-                com.kers.killove.jhsy.util.LeapKeywordSelector.select(context, settings)
-            }.getOrNull()
-        } else null
-        val keyword = forceKeyword ?: leapSelection?.query ?: pickKeyword(settings, offset = 0)
-        val annihilationKeyword = if (leapSelection != null) {
-            pickKeyword(settings, offset = 0) ?: keyword
-        } else keyword
+        val keyword = forceKeyword ?: pickKeyword(settings, offset = 0)
         // 选中后立刻记入湮灭（同词幂等）；隔离外层已记时此处只刷新时间
         if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
-            if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, annihilationKeyword)) {
+            if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, keyword)) {
                 settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
                 RunLog.i(context, "annihilation force clear at 777 (pick)")
             }
@@ -409,7 +397,7 @@ class WallpaperChanger(
         if (candidates.isNotEmpty()) {
             val item = pickCandidate(candidates, excludeIds)
             if (item != null) {
-                when (val r = downloadAndSet(item, settings, category, fromWallhaven, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter, tagZhOverride = leapSelection?.zhTag, jumpSeedKeyword = if (leapSelection != null) annihilationKeyword else null)) {
+                when (val r = downloadAndSet(item, settings, category, fromWallhaven, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
                     is ChangeResult.Success -> return r
                     is ChangeResult.Failure -> lastError = "Wallhaven 下载失败: ${r.message}"
                 }
@@ -422,7 +410,7 @@ class WallpaperChanger(
                 ).filter { it.id !in excludeIds }
                 val alt = pickCandidate(more, excludeIds)
                 if (alt != null) {
-                    when (val r = downloadAndSet(alt, settings, category, true, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter, tagZhOverride = leapSelection?.zhTag, jumpSeedKeyword = if (leapSelection != null) annihilationKeyword else null)) {
+                    when (val r = downloadAndSet(alt, settings, category, true, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
                         is ChangeResult.Success -> return r
                         is ChangeResult.Failure -> lastError = "Wallhaven 下载失败: ${r.message}"
                     }
@@ -601,9 +589,7 @@ class WallpaperChanger(
         advanceKeyword: Boolean,
         countChange: Boolean = true,
         touchScheduleClock: Boolean = true,
-        skipJumpFilter: Boolean = false,
-        tagZhOverride: String? = null,
-        jumpSeedKeyword: String? = null
+        skipJumpFilter: Boolean = false
     ): ChangeResult {
         val dir = File(context.filesDir, "wallpapers").apply { mkdirs() }
         val targetSuffix = when (target) {
@@ -643,7 +629,7 @@ class WallpaperChanger(
         onProgress(1f, "完成")
 
         // 下载成功即生成中文标签，并直接用标签命名缓存文件
-        val tag = resolveTag(settings, category, usedKeyword, tagZhOverride)
+        val tag = resolveTag(settings, category, usedKeyword, null)
         val useFile = if (item.source != "local") {
             runCatching {
                 val tagFile = WallpaperTag.tagFile(dir, tag, item.id, targetSuffix)
@@ -702,7 +688,7 @@ class WallpaperChanger(
                 }
             }
             if (!skipJumpFilter) {
-                applyJumpFilterChain(settings, item.id, tags, jumpSeedKeyword ?: usedKeyword)
+                applyJumpFilterChain(settings, item.id, tags, usedKeyword)
             }
         }
 
@@ -753,22 +739,13 @@ class WallpaperChanger(
                         // 上次预取已失败两次，等下次更换触发时再下；此处仍尝试一次新周期
                         nextStore.clearFail(target)
                     }
-                    val leap = if (
-                        com.kers.killove.jhsy.util.LeapKeywordSelector.isEnabled(context, settings) &&
-                        settings.useKeywords
-                    ) {
-                        runCatching {
-                            com.kers.killove.jhsy.util.LeapKeywordSelector.select(context, settings)
-                        }.getOrNull()
-                    } else null
-                    val kw = leap?.query ?: pickKeyword(settings, offset = i)
-                    val baseKw = pickKeyword(settings, offset = i)
+                    val kw = pickKeyword(settings, offset = i)
                     if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
-                        if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, baseKw ?: kw.orEmpty())) {
+                        if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, kw.orEmpty())) {
                             settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
                         }
                     }
-                    prefetchDownload(settings, target, excludeIds, kw, leap?.zhTag)
+                    prefetchDownload(settings, target, excludeIds, kw)
                 }
             }
         }
@@ -785,22 +762,13 @@ class WallpaperChanger(
         for ((i, target) in targets.withIndex()) {
             if (nextStore.shouldRetryOnce(target)) {
                 onProgress(0f, "预下载重试中…")
-                val leap = if (
-                    com.kers.killove.jhsy.util.LeapKeywordSelector.isEnabled(context, settings) &&
-                    settings.useKeywords
-                ) {
-                    runCatching {
-                        com.kers.killove.jhsy.util.LeapKeywordSelector.select(context, settings)
-                    }.getOrNull()
-                } else null
-                val kw = leap?.query ?: pickKeyword(settings, offset = i)
-                val baseKw = pickKeyword(settings, offset = i)
+                val kw = pickKeyword(settings, offset = i)
                 if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
-                    if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, baseKw ?: kw.orEmpty())) {
+                    if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, kw.orEmpty())) {
                         settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
                     }
                 }
-                prefetchDownload(settings, target, emptySet(), kw, leap?.zhTag)
+                prefetchDownload(settings, target, emptySet(), kw)
             }
         }
     }
@@ -813,23 +781,10 @@ class WallpaperChanger(
         settings: AppSettings,
         target: WallpaperTarget,
         excludeIds: Set<String>,
-        forceKeyword: String?,
-        tagZhOverride: String? = null
+        forceKeyword: String?
     ) {
         val category = api.nextCategory(settings)
-        var leapZh = tagZhOverride
-        var keyword = forceKeyword
-        if (keyword.isNullOrBlank() &&
-            com.kers.killove.jhsy.util.LeapKeywordSelector.isEnabled(context, settings) &&
-            settings.useKeywords
-        ) {
-            val leap = runCatching {
-                com.kers.killove.jhsy.util.LeapKeywordSelector.select(context, settings)
-            }.getOrNull()
-            keyword = leap?.query
-            leapZh = leap?.zhTag
-        }
-        if (keyword.isNullOrBlank()) keyword = pickKeyword(settings, offset = 0)
+        val keyword = forceKeyword ?: pickKeyword(settings, offset = 0)
         // 选中后立刻记入湮灭（同词幂等）；隔离外层已记时此处只刷新时间
         if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
             if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, keyword)) {
@@ -852,7 +807,7 @@ class WallpaperChanger(
             }
             val item = pickCandidate(candidates, excludeIds)
             if (item != null) {
-                if (savePrefetchFile(item, target, keyword, category, leapZh.orEmpty())) return
+                if (savePrefetchFile(item, target, keyword, category)) return
                 lastError = "预下载写入失败"
             } else {
                 lastError = "Wallhaven 无候选"
@@ -867,7 +822,7 @@ class WallpaperChanger(
                 try {
                     val fb = api.fetchFallbackApi(url, maxOf(settings.minWidth, dw), maxOf(settings.minHeight, dh))
                     val unique = fb.copy(id = fb.id + "_pref_${target.name}_${System.nanoTime() % 100000}")
-                    if (savePrefetchFile(unique, target, null, category, leapZh.orEmpty())) return
+                    if (savePrefetchFile(unique, target, null, category)) return
                 } catch (_: Exception) {
                 }
             }
@@ -882,8 +837,7 @@ class WallpaperChanger(
         item: WallpaperItem,
         target: WallpaperTarget,
         keyword: String?,
-        category: String,
-        tagZh: String = ""
+        category: String
     ): Boolean {
         val dest = nextStore.fileFor(target)
         dest.parentFile?.mkdirs()
@@ -918,8 +872,7 @@ class WallpaperChanger(
                 width = item.width,
                 height = item.height,
                 source = item.source,
-                readyAt = System.currentTimeMillis(),
-                tagZh = tagZh
+                readyAt = System.currentTimeMillis()
             )
         )
         onProgress(1f, "下一张已预下载")
@@ -950,7 +903,7 @@ class WallpaperChanger(
             WallpaperTarget.Lock -> "lock"
             WallpaperTarget.Both -> "both"
         }
-        val tag = resolveTag(settings, slot.category, slot.keyword.takeIf { it.isNotBlank() }, slot.tagZh.takeIf { it.isNotBlank() })
+        val tag = resolveTag(settings, slot.category, slot.keyword.takeIf { it.isNotBlank() }, null)
         val finalFile = WallpaperTag.tagFile(dir, tag, slot.id, targetSuffix)
         runCatching {
             if (file.absolutePath != finalFile.absolutePath) {

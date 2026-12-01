@@ -54,6 +54,7 @@ import com.kers.killove.jhsy.ui.screens.PermissionOnboardingScreen
 import com.kers.killove.jhsy.ui.screens.SettingsScreen
 import com.kers.killove.jhsy.ui.screens.ProcessesScreen
 import com.kers.killove.jhsy.ui.screens.ProxyNodesScreen
+import com.kers.killove.jhsy.ui.screens.RunLogScreen
 import com.kers.killove.jhsy.ui.screens.AiProvidersScreen
 import com.kers.killove.jhsy.ui.screens.AiModelGroupScreen
 import com.kers.killove.jhsy.ui.screens.AiProjectGroupsScreen
@@ -370,6 +371,7 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 onOpenAiModels = { nav.navigate("ai_models") },
                                 onOpenAiProjectGroups = { nav.navigate("ai_projects") },
                                 onOpenDiagnostics = { nav.navigate("diagnostics") },
+                                onOpenRunLog = { nav.navigate("run_log") },
                                 onOpenApiKeys = { nav.navigate("api_keys") },
                                 onOpenFallbackUrls = { nav.navigate("fallback_urls") },
                                 onCheckUpdate = { runManualUpdateCheck() }
@@ -437,6 +439,9 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                         }
                         composable("processes") {
                             ProcessesScreen(onBack = { nav.popBackStack() })
+                        }
+                        composable("run_log") {
+                            RunLogScreen(onBack = { nav.popBackStack() })
                         }
                         composable("api_keys") {
                             ApiKeysScreen(vm, onBack = { nav.popBackStack() })

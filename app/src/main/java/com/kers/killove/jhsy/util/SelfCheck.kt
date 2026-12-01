@@ -270,12 +270,6 @@ object SelfCheck {
         }
     }
 
-    /** 跃升模式：词库来源/数量、上次档位与查询、下次轮换档位（只读诊断） */
-    suspend fun leapMode(context: Context, s: AppSettings): Outcome = withContext(Dispatchers.IO) {
-        val text = LeapKeywordSelector.diagnosticText(context, s)
-        if (LeapKeywordSelector.isEnabled(context, s)) ok(text) else warn("跃升模式未开启\n" + text)
-    }
-
     /** 云同步 GitHub 令牌有效性 */
     suspend fun gitSync(s: AppSettings): Outcome = withContext(Dispatchers.IO) {
         if (!s.gitSyncEnabled) return@withContext ok("云同步未启用（跳过）")

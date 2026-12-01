@@ -460,9 +460,6 @@ data class AppSettings(
     /** 用户通过系统文件夹选择器授权该目录的 SAF tree URI（用于写入上传的壁纸，Android 11+ 需要） */
     val localFallbackDirUri: String = "",
 
-    /** 跃升模式：按 wallpaperc 的 5 种关键词选取逻辑轮换（不影响跃迁/湮灭/虚妄列表） */
-    val leapModeEnabled: Boolean = false,
-
     val bgApiUrl: String = "",
     val bgLocalPath: String = "",
     val bgMode: BgMode = BgMode.Auto,
