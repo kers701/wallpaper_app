@@ -341,7 +341,8 @@ fun HomeScreen(
     vm: MainViewModel,
     onOpenHelp: (() -> Unit)? = null,
     onOpenHistory: (() -> Unit)? = null,
-    onOpenDestinyDream: (() -> Unit)? = null
+    onOpenDestinyDream: (() -> Unit)? = null,
+    onOpenRunLog: (() -> Unit)? = null
 ) {
     var confirmClearRunLog by remember { mutableStateOf(false) }
 
@@ -485,6 +486,14 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 ) { Text("更换记录") }
             }
+        }
+
+        // 极简模式隐藏了底部导航，核心页也提供运行日志入口
+        if (settings.overviewMinimalMode && onOpenRunLog != null) {
+            ThemeOutlinedButton(
+                onClick = { onOpenRunLog.invoke() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("运行日志") }
         }
 
         if (settings.jumpModeEnabled && onOpenDestinyDream != null) {

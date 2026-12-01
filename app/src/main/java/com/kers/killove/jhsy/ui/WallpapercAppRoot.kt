@@ -339,7 +339,8 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 vm,
                                 onOpenHelp = { nav.navigate("help") },
                                 onOpenHistory = { nav.navigate("history") },
-                                onOpenDestinyDream = { nav.navigate("destiny_dream") }
+                                onOpenDestinyDream = { nav.navigate("destiny_dream") },
+                                onOpenRunLog = { nav.navigate("run_log") }
                             )
                         }
                         // 兼容旧路由 → 同一核心页
@@ -348,7 +349,8 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 vm,
                                 onOpenHelp = { nav.navigate("help") },
                                 onOpenHistory = { nav.navigate("history") },
-                                onOpenDestinyDream = { nav.navigate("destiny_dream") }
+                                onOpenDestinyDream = { nav.navigate("destiny_dream") },
+                                onOpenRunLog = { nav.navigate("run_log") }
                             )
                         }
                         composable("home") {
@@ -356,7 +358,8 @@ fun WallpapercAppRoot(vm: MainViewModel = viewModel()) {
                                 vm,
                                 onOpenHelp = { nav.navigate("help") },
                                 onOpenHistory = { nav.navigate("history") },
-                                onOpenDestinyDream = { nav.navigate("destiny_dream") }
+                                onOpenDestinyDream = { nav.navigate("destiny_dream") },
+                                onOpenRunLog = { nav.navigate("run_log") }
                             )
                         }
                         composable("settings") {
