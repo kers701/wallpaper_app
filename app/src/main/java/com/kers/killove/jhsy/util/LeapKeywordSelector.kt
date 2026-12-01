@@ -52,10 +52,44 @@ object LeapKeywordSelector {
         }
     }
 
+    private fun flagFile(context: Context) = File(context.filesDir, "leap_mode_enabled")
+
+    /** 供设置页立即生效（避免跨进程 DataStore 缓存导致换图进程读不到开关） */
+    fun setEnabled(context: Context, enabled: Boolean) {
+        runCatching { flagFile(context).writeText(if (enabled) "1" else "0") }
+    }
+
+    fun isEnabled(context: Context, settings: AppSettings): Boolean {
+        val flag = runCatching { flagFile(context).readText().trim() }.getOrNull()
+        return when (flag) {
+            "1" -> true
+            "0" -> false
+            else -> settings.leapModeEnabled
+        }
+    }
+
+    /** 下载成功后把壁纸标签/关键词补进词库（对应 wallpaperc 的关键词提取/升级） */
+    fun addWords(context: Context, words: List<String>) {
+        val add = words.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (add.isEmpty()) return
+        runCatching {
+            val pool = loadPool(context).toMutableList()
+            var changed = false
+            add.forEach { w -> if (!pool.contains(w)) { pool.add(w); changed = true } }
+            while (pool.size > 500) pool.removeAt(0)
+            if (changed) savePool(context, pool)
+        }
+    }
+
     fun select(context: Context, settings: AppSettings): Selection? {
-        // 词库：跃迁列表 + 本地关键词，且跨周期累积（跃迁每轮可能只产出 1~2 个新词，
-        // 若直接用当前列表会导致永远只有一个词、只能走单关键词）
-        val incoming = (settings.jumpKeywords + settings.activeKeywords())
+        // 词库：跃迁 + 自然法则保留/推荐 + 本地关键词，并跨周期累积
+        // （对应 wallpaperc 的 .Cores/Keywords/keywords 词库：下载标签也会不断补充进来）
+        val incoming = (
+            settings.jumpKeywords +
+                settings.naturalLawRetainedKeywords +
+                settings.naturalLawRecommendedKeywords +
+                settings.activeKeywords()
+            )
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()

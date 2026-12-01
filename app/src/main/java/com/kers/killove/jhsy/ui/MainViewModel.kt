@@ -477,6 +477,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
             val normalized = BrainDumpMode.enforceIfActive(clearGreenIfNoAvoidPoints(gated))
             settingsRepo.save(normalized)
+            // 跃升模式开关写入桥接文件，避免 :svc 进程 DataStore 缓存读不到最新值
+            runCatching {
+                com.kers.killove.jhsy.util.LeapKeywordSelector.setEnabled(
+                    getApplication(), normalized.leapModeEnabled
+                )
+            }
             // 保存后立即按「缓存与记录」同步清理记录与 wallpapers 缓存
             withContext(Dispatchers.IO) {
                 runCatching { changer.applyRetentionPolicy(normalized) }

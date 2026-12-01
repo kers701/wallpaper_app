@@ -22,7 +22,9 @@ class NextWallpaperStore(private val context: Context) {
         val width: Int,
         val height: Int,
         val source: String,
-        val readyAt: Long
+        val readyAt: Long,
+        /** 预下载时跃升模式产生的中文组合标签 */
+        val tagZh: String = ""
     ) {
         fun file(): File = File(path)
         fun isReady(): Boolean = file().exists() && file().length() > 32L
@@ -51,7 +53,8 @@ class NextWallpaperStore(private val context: Context) {
                 width = o.optInt("width", 0),
                 height = o.optInt("height", 0),
                 source = o.optString("source", "wallhaven"),
-                readyAt = o.optLong("readyAt", 0L)
+                readyAt = o.optLong("readyAt", 0L),
+                tagZh = o.optString("tagZh", "")
             )
         }.getOrNull()
     }
@@ -82,6 +85,7 @@ class NextWallpaperStore(private val context: Context) {
             .put("height", slot.height)
             .put("source", slot.source)
             .put("readyAt", slot.readyAt)
+            .put("tagZh", slot.tagZh)
         sp().edit().putString(keyMeta(WallpaperTarget.valueOf(slot.target)), o.toString()).apply()
         clearFail(WallpaperTarget.valueOf(slot.target))
     }

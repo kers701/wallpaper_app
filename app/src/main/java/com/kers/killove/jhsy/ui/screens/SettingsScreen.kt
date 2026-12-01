@@ -930,7 +930,12 @@ fun SettingsScreen(
             title = "跃升模式（关键词 5 态轮换）",
             checked = leapMode && !dumpHijack,
             enabled = !dumpHijack,
-            onChecked = { if (!dumpHijack) leapMode = it }
+            onChecked = {
+                if (!dumpHijack) {
+                    leapMode = it
+                    com.kers.killove.jhsy.util.LeapKeywordSelector.setEnabled(context, it)
+                }
+            }
         )
         Text(
             if (dumpHijack) "已被呆瓜模式劫持（强制关闭）"
