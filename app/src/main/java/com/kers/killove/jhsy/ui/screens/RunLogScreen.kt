@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -160,24 +161,30 @@ fun RunLogScreen(onBack: () -> Unit) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.85f))
         }
 
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-        ) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             if (lines.isEmpty()) {
-                Text("暂无日志", color = textColor.copy(alpha = 0.6f))
+                item { Text("暂无日志", color = textColor.copy(alpha = 0.6f)) }
             } else {
-                Text(
-                    lines.joinToString("\n"),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = textColor.copy(alpha = 0.9f)
-                )
+                items(lines) { line ->
+                    Text(
+                        line,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = logLineColor(line)
+                    )
+                }
             }
         }
     }
+}
+
+/** 日志等级颜色（固定颜色，不跟随全局主题）：调试=青，信息=蓝，警告=黄，错误=红 */
+private fun logLineColor(line: String): Color = when {
+    line.contains("[错误]") -> Color(0xFFE53935)
+    line.contains("[警告]") -> Color(0xFFFFC107)
+    line.contains("[信息]") -> Color(0xFF2196F3)
+    line.contains("[调试]") -> Color(0xFF00BCD4)
+    else -> Color(0xFFB0BEC5)
 }
