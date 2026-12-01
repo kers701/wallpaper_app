@@ -120,14 +120,7 @@ fun HistoryScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                             if (item.tag.isNotBlank()) {
                                 Text("标签: ${item.tag}", color = textColor)
                             }
-                            if (item.source == "wallhaven" || item.keyword.isNotBlank()) {
-                                val kw = item.keyword.ifBlank { "（未使用关键词）" }
-                                val zh = historyZh[item.keyword]
-                                Text(
-                                    "关键词: " + if (zh.isNullOrBlank() || zh == item.keyword) kw else "$kw（$zh）",
-                                    color = textColor
-                                )
-                            }
+
                             val res = if (item.width > 0 && item.height > 0) {
                                 "${item.width}×${item.height}"
                             } else "分辨率未知"

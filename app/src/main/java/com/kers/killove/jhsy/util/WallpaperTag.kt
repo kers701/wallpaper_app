@@ -8,12 +8,12 @@ import java.io.File
  */
 object WallpaperTag {
 
-    fun categoryLabel(category: String): String = when (category) {
-        "010" -> "动漫"
-        "001" -> "真人"
-        "100" -> "唯美"
+    fun categoryLabel(category: String): String = when (category.trim().lowercase()) {
+        "dm", "anime", "010" -> "动漫"
+        "zr", "people", "001" -> "真人"
+        "general", "100" -> "唯美"
         "local" -> "本地"
-        "fallback" -> "兜底"
+        "fallback", "net_fb" -> "兜底"
         else -> "壁纸"
     }
 

@@ -32,13 +32,44 @@ object LeapKeywordSelector {
         runCatching { stateFile(context).writeText(mode.toString()) }
     }
 
-    fun select(context: Context, settings: AppSettings): Selection? {
-        val source = if (settings.jumpModeEnabled && settings.jumpKeywords.isNotEmpty()) {
-            settings.jumpKeywords
-        } else {
-            settings.activeKeywords()
+    private fun poolFile(context: Context) = File(context.filesDir, "leap_pool.json")
+
+    private fun loadPool(context: Context): List<String> = runCatching {
+        val f = poolFile(context)
+        if (!f.isFile) return emptyList()
+        val arr = org.json.JSONArray(f.readText())
+        buildList {
+            for (i in 0 until arr.length()) {
+                val w = arr.optString(i, "").trim()
+                if (w.isNotEmpty()) add(w)
+            }
         }
-        val list = source.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }.getOrDefault(emptyList())
+
+    private fun savePool(context: Context, pool: List<String>) {
+        runCatching {
+            poolFile(context).writeText(org.json.JSONArray(pool).toString())
+        }
+    }
+
+    fun select(context: Context, settings: AppSettings): Selection? {
+        // 词库：跃迁列表 + 本地关键词，且跨周期累积（跃迁每轮可能只产出 1~2 个新词，
+        // 若直接用当前列表会导致永远只有一个词、只能走单关键词）
+        val incoming = (settings.jumpKeywords + settings.activeKeywords())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val pool = loadPool(context).toMutableList()
+        var added = false
+        incoming.forEach { w ->
+            if (!pool.contains(w)) {
+                pool.add(w)
+                added = true
+            }
+        }
+        while (pool.size > 500) pool.removeAt(0)
+        if (added || pool.isNotEmpty()) savePool(context, pool)
+        val list = pool.ifEmpty { incoming }
         if (list.isEmpty()) return null
 
         val zhMap = KeywordZhCacheStore.load(context).map
