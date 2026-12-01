@@ -9,7 +9,7 @@ import java.util.Locale
 /**
  * 运行日志：写入 filesDir/run.log。
  * 学习 wallpaperc 的日志颗粒度：关闭 / 错误 / 警告 / 信息 / 调试，一行格式：
- * `yyyy-MM-dd HH:mm:ss.SSS | [INFO] 内容`
+ * `yyyy-MM-dd HH:mm:ss.SSS | [信息] 内容`
  */
 object RunLog {
 
@@ -25,10 +25,10 @@ object RunLog {
     /** 日志等级（数字越大越详细） */
     enum class Level(val code: Int, val label: String, val tag: String) {
         Off(0, "关闭", ""),
-        Error(1, "错误", "ERROR"),
-        Warning(2, "警告", "WARNING"),
-        Info(3, "信息", "INFO"),
-        Debug(4, "调试", "DEBUG");
+        Error(1, "错误", "错误"),
+        Warning(2, "警告", "警告"),
+        Info(3, "信息", "信息"),
+        Debug(4, "调试", "调试");
 
         companion object {
             fun fromCode(code: Int): Level = entries.find { it.code == code } ?: Info
@@ -81,7 +81,7 @@ object RunLog {
         val v = lines.coerceIn(MIN_MAX_LINES, MAX_MAX_LINES)
         prefs(context).edit().putInt(KEY_LOG_MAX_LINES, v).apply()
         trimToMaxLines(context, v)
-        appendRaw(context, "[INFO] max_lines=$v")
+        appendRaw(context, "[信息] 最大保留行数=$v")
     }
 
     fun logFile(context: Context): File =
@@ -133,7 +133,7 @@ object RunLog {
     fun clear(context: Context) {
         try {
             logFile(context).writeText("", Charsets.UTF_8)
-            appendRaw(context, "[INFO] log cleared")
+            appendRaw(context, "[信息] 日志已清空")
         } catch (_: Exception) {
         }
     }

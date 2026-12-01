@@ -22,6 +22,7 @@ import com.kers.killove.jhsy.data.remote.ProxyHttp
 import com.kers.killove.jhsy.data.remote.WallhavenApi
 import com.kers.killove.jhsy.data.wallpaper.SystemWallpaperSetter
 import com.kers.killove.jhsy.domain.AppSettings
+import com.kers.killove.jhsy.domain.ChangeResult
 import com.kers.killove.jhsy.domain.TranslateProvider
 import com.kers.killove.jhsy.domain.TriggerType
 import com.kers.killove.jhsy.domain.WallpaperChanger
@@ -70,6 +71,7 @@ class WallpaperForegroundService : Service() {
             .apply { setReferenceCounted(false) }
         // 后台也补齐关键词翻译（之前只在主进程/打开 App 时才翻译）
         scheduleTranslationRefresh()
+        RunLog.i(this, "前台服务已创建（进程=${AppProcess.name()}）")
     }
 
     /**
@@ -79,6 +81,7 @@ class WallpaperForegroundService : Service() {
     private fun scheduleTranslationRefresh() {
         translationRefreshJob?.cancel()
         translationRefreshJob = scope.launch {
+            RunLog.d(this@WallpaperForegroundService, "关键词翻译已排期：8 秒后执行（等待列表稳定）")
             delay(8_000L)
             val s = runCatching { SettingsRepository(applicationContext).settingsFlow.first() }.getOrNull()
                 ?: return@launch
@@ -104,6 +107,7 @@ class WallpaperForegroundService : Service() {
             else -> "启动前台服务（${intent.action}）"
         }
         runCatching { ProcessEventStore.recordTrigger(this, AppProcess.name(), triggerReason) }
+        RunLog.i(this, "前台服务收到指令：$triggerReason")
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -390,10 +394,15 @@ class WallpaperForegroundService : Service() {
                     }
                     refreshNotification(lastStatusText)
                     acquireWake()
+                    RunLog.i(this, "自动更换开始：${if (last <= 0L) "尚无更换记录" else "距上次更换已到期"}")
                     try {
                         // 到期、归零和普通周期都走同一套完整流程：预下载/下载、
                         // 设置桌面锁屏、历史记录、缓存、统计、时间戳和通知刷新。
-                        changer.changeOnce(forceIgnoreScreenOff = false, triggerType = TriggerType.Auto)
+                        val changeResult = changer.changeOnce(forceIgnoreScreenOff = false, triggerType = TriggerType.Auto)
+                        when (changeResult) {
+                            is ChangeResult.Success -> RunLog.i(this, "自动更换成功：${changeResult.detail}")
+                            is ChangeResult.Failure -> RunLog.w(this, "自动更换失败：${changeResult.message}")
+                        }
                         val changedAt = System.currentTimeMillis()
                         ProcessBridgePrefs.setLastChangeAt(this, changedAt)
                         settingsRepo?.setLastChangeAt(changedAt)
@@ -702,11 +711,16 @@ private suspend fun handleAddAvoidHere() {
                     }
                 }
             )
-            changer.changeOnce(
+            RunLog.i(this, "补换开始：触发=${triggerType.label}")
+            val forcedResult = changer.changeOnce(
                 forceIgnoreScreenOff = forceIgnoreScreenOff,
                 triggerType = triggerType,
                 liveDownloadOnly = false
             )
+            when (forcedResult) {
+                is ChangeResult.Success -> RunLog.i(this, "补换成功：${forcedResult.detail}")
+                is ChangeResult.Failure -> RunLog.w(this, "补换失败：${forcedResult.message}")
+            }
             val changedAt = System.currentTimeMillis()
             ProcessBridgePrefs.setLastChangeAt(this, changedAt)
             settingsRepo.setLastChangeAt(changedAt)
@@ -716,6 +730,7 @@ private suspend fun handleAddAvoidHere() {
             refreshNotification(lastStatusText)
             scheduleTranslationRefresh()
         } catch (e: Exception) {
+            RunLog.e(this, "补换异常：${e.message}")
             refreshNotification("补换失败：${e.message}")
         } finally {
             ProcessBridgePrefs.releaseChange(this)
@@ -911,13 +926,14 @@ private suspend fun handleAddAvoidHere() {
     }
 
     override fun onDestroy() {
+        val stopReason = if (!ProcessBridgePrefs.enabled(this) && !ProcessBridgePrefs.superService(this)) {
+            "自动更换已关闭 / 前台服务停止"
+        } else {
+            "服务被停止（系统回收或手动停止）"
+        }
+        RunLog.i(this, "前台服务结束：$stopReason")
         runCatching {
-            val reason = if (!ProcessBridgePrefs.enabled(this) && !ProcessBridgePrefs.superService(this)) {
-                "自动更换已关闭 / 前台服务停止"
-            } else {
-                "服务被停止（系统回收或手动停止）"
-            }
-            ProcessEventStore.recordStop(this, AppProcess.name(), reason)
+            ProcessEventStore.recordStop(this, AppProcess.name(), stopReason)
         }
         loopJob?.cancel()
         loopJob = null

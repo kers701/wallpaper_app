@@ -74,7 +74,7 @@ class WallpaperChanger(
     ): ChangeResult {
         currentTrigger = triggerType
         var settings = settingsRepo.settingsFlow.first()
-        RunLog.i(context, "changeOnce start trigger=${triggerType.code} force=$forceIgnoreScreenOff")
+        RunLog.i(context, "开始更换：触发=${triggerType.label} 忽略息屏=$forceIgnoreScreenOff")
 
         // 定位避让 / 黑名单：以 filesDir 标记文件为准（:svc DataStore 缓存不可靠）
         settings = settings.copy(
@@ -102,7 +102,7 @@ class WallpaperChanger(
                 locationSavedForceLocal = false
             )
             settingsRepo.save(settings)
-            RunLog.i(context, "cleared stale locationInAvoidZone (no avoid points or disabled)")
+            RunLog.i(context, "已清除过期的定位避让状态（无避让点或未启用）")
         }
 
         // 命运先机：时段命中则劫持纯度（优先于通知栏健康/心跳）；未命中则恢复原运行模式
@@ -112,15 +112,15 @@ class WallpaperChanger(
             settings = DestinyHelper.applyToSettings(settings, destinyRule)
             RunLog.i(
                 context,
-                "destiny active name=${destinyRule.name} mode=${destinyRule.mode.code} pri=${destinyRule.priority} effective=${settings.purity.code}"
+                "命运先机命中：规则=${destinyRule.name} 模式=${destinyRule.mode.code} 优先=${destinyRule.priority} 实际纯度=${settings.purity.code}"
             )
         } else {
             settings = applyPurityRuntimeMode(settings)
-            RunLog.i(context, "purity runtime mode=$runtimeMode effective=${settings.purity.code}")
+            RunLog.i(context, "运行纯度模式=$runtimeMode 生效纯度=${settings.purity.code}")
         }
         RunLog.i(
             context,
-            "purity final mode=${if (destinyRule != null) "destiny:${destinyRule.name}" else runtimeMode} effective=${settings.purity.code}/${settings.purity.label} trigger=${triggerType.code}"
+            "最终纯度：模式=${if (destinyRule != null) "命运:${destinyRule.name}" else runtimeMode} 生效=${settings.purity.code}/${settings.purity.label} 触发=${triggerType.label}"
         )
 
         if (!forceIgnoreScreenOff && settings.skipWhenScreenOff && isScreenOff()) {
@@ -148,7 +148,7 @@ class WallpaperChanger(
         if (!forceIgnoreScreenOff && settings.dataSaverEnabled &&
             DataSaverBudget.shouldStopToday(context, true)
         ) {
-            RunLog.i(context, "data_saver stop today bytes=${DataSaverBudget.todayBytes(context)}")
+            RunLog.w(context, "省流量模式：今日用量已达上限，跳过本次更换（今日 ${DataSaverBudget.todayBytes(context)} 字节）")
             return ChangeResult.Failure(
                 String.format(
                     java.util.Locale.CHINA,
@@ -191,7 +191,7 @@ class WallpaperChanger(
                     com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, kwLock)
                 if (forced) {
                     settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
-                    RunLog.i(context, "annihilation force clear at 777 (isolate pick)")
+                    RunLog.i(context, "湮灭记录已满，强制清空（隔离选词）")
                 }
             }
             // 本轮重新收集标签，避免沿用上轮导致跃迁列表不更新
@@ -323,10 +323,11 @@ class WallpaperChanger(
                 val rejectNsfw = mode == ProcessBridgePrefs.MODE_HEALTH ||
                     (settings.locationInAvoidZone && settings.locationFallbackEnabled)
                 if (rejectNsfw && ready.purity.equals("nsfw", ignoreCase = true)) {
-                    RunLog.i(context, "discard prefetched nsfw under health/green id=${ready.id}")
+                    RunLog.w(context, "健康/绿色模式下丢弃预下载的限制级壁纸：id=${ready.id}")
                     nextStore.clear(target)
                 } else {
                     onProgress(0.2f, "使用预下载壁纸…")
+                    RunLog.i(context, "使用预下载壁纸：id=${ready.id} 目标=$target")
                     when (val r = applyReadySlot(ready, settings, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
                         is ChangeResult.Success -> {
                             onProgress(1f, "预下载已应用")
@@ -342,13 +343,15 @@ class WallpaperChanger(
 
         val category = api.nextCategory(settings)
         val keyword = forceKeyword ?: pickKeyword(settings, offset = 0)
+        RunLog.i(context, "搜索准备：目标=$target 类别=$category 关键词=${keyword ?: "随机"} 隔离=${settings.isolateHomeLock}")
         // 选中后立刻记入湮灭（同词幂等）；隔离外层已记时此处只刷新时间
         if (settings.jumpModeEnabled && settings.annihilationModeEnabled) {
             if (com.kers.killove.jhsy.util.AnnihilationStore.recordUsed(context, keyword)) {
                 settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
-                RunLog.i(context, "annihilation force clear at 777 (pick)")
+                RunLog.i(context, "湮灭记录已满，强制清空（选词）")
             }
         }
+        RunLog.i(context, "预下载开始：目标=$target 类别=$category 关键词=${keyword ?: "随机"}")
         val (dw, dh) = setter.screenSize()
 
         var candidates: List<WallpaperItem> = emptyList()
@@ -394,9 +397,12 @@ class WallpaperChanger(
             }
         }
 
+        RunLog.i(context, "搜索完成：候选 ${candidates.size} 个 · 来源=${if (fromWallhaven) "Wallhaven" else "兜底"} · 关键词=${keyword ?: "随机"}")
+        if (candidates.isEmpty()) RunLog.w(context, "搜索无结果：${lastError ?: "未知原因"}")
         if (candidates.isNotEmpty()) {
             val item = pickCandidate(candidates, excludeIds)
             if (item != null) {
+                RunLog.i(context, "已选壁纸：id=${item.id} 来源=${item.source}")
                 when (val r = downloadAndSet(item, settings, category, fromWallhaven, keyword, target, advanceKeyword, countChange, touchScheduleClock, skipJumpFilter)) {
                     is ChangeResult.Success -> return r
                     is ChangeResult.Failure -> lastError = "Wallhaven 下载失败: ${r.message}"
@@ -548,7 +554,7 @@ class WallpaperChanger(
         if (countChange) settingsRepo.incrementChangeCount()
         if (size > 0L) {
             DataSaverBudget.addBytes(context, size)
-            RunLog.i(context, "wallpaper set id=${item.id} target=$target size=$size today=${DataSaverBudget.todayBytes(context)}")
+            RunLog.i(context, "壁纸已设置：id=${item.id} 目标=$target 大小=$size 今日流量=${DataSaverBudget.todayBytes(context)}")
         }
         return ChangeResult.Success(
             item.copy(fileSize = size, category = "local←$reason"),
@@ -598,6 +604,7 @@ class WallpaperChanger(
             WallpaperTarget.Both -> "both"
         }
         val dest = File(dir, "${item.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_$targetSuffix.jpg")
+        RunLog.i(context, "开始下载：id=${item.id} 来源=${item.source} 目标=$target")
 
         val ok = if (item.source == "local") {
             onProgress(1f, "本地图")
@@ -630,6 +637,7 @@ class WallpaperChanger(
 
         // 下载成功即生成中文标签，并直接用标签命名缓存文件
         val tag = resolveTag(settings, category, usedKeyword, null)
+        RunLog.i(context, "壁纸标签：$tag（类别=$category 关键词=${usedKeyword ?: "无"}）")
         val useFile = if (item.source != "local") {
             runCatching {
                 val tagFile = WallpaperTag.tagFile(dir, tag, item.id, targetSuffix)
@@ -709,7 +717,7 @@ class WallpaperChanger(
         if (countChange) settingsRepo.incrementChangeCount()
         if (fileSize > 0L) {
             DataSaverBudget.addBytes(context, fileSize)
-            RunLog.i(context, "wallpaper set id=${item.id} target=$target size=$fileSize today=${DataSaverBudget.todayBytes(context)}")
+            RunLog.i(context, "壁纸已设置：id=${item.id} 目标=$target 大小=$fileSize 今日流量=${DataSaverBudget.todayBytes(context)}")
         }
 
         return ChangeResult.Success(
@@ -733,8 +741,12 @@ class WallpaperChanger(
                 val base = settingsRepo.settingsFlow.first()
                 if (base.forceLocalMode) return@launch
                 val settings = settingsForPrefetch(base)
+                RunLog.i(context, "预下载排期：目标=${targets.joinToString()} 排除 ${excludeIds.size} 个已用壁纸")
                 for ((i, target) in targets.withIndex()) {
-                    if (nextStore.hasReady(target)) continue
+                    if (nextStore.hasReady(target)) {
+                        RunLog.d(context, "预下载跳过：目标=$target 已有可用预下载")
+                        continue
+                    }
                     if (nextStore.retriesExhausted(target) && nextStore.failCount(target) >= 2) {
                         // 上次预取已失败两次，等下次更换触发时再下；此处仍尝试一次新周期
                         nextStore.clearFail(target)
@@ -857,6 +869,7 @@ class WallpaperChanger(
             }
         }
         if (!ok || !dest.exists() || dest.length() < 32L) {
+            RunLog.w(context, "预下载失败：id=${item.id} 目标=$target 关键词=${keyword ?: "随机"}")
             runCatching { dest.delete() }
             return false
         }
@@ -875,6 +888,7 @@ class WallpaperChanger(
                 readyAt = System.currentTimeMillis()
             )
         )
+        RunLog.i(context, "预下载成功：id=${item.id} 文件=${dest.name} 目标=$target")
         onProgress(1f, "下一张已预下载")
         return true
     }
@@ -904,6 +918,7 @@ class WallpaperChanger(
             WallpaperTarget.Both -> "both"
         }
         val tag = resolveTag(settings, slot.category, slot.keyword.takeIf { it.isNotBlank() }, null)
+        RunLog.i(context, "壁纸标签：$tag（类别=${slot.category} 关键词=${slot.keyword.ifBlank { "无" }}）")
         val finalFile = WallpaperTag.tagFile(dir, tag, slot.id, targetSuffix)
         runCatching {
             if (file.absolutePath != finalFile.absolutePath) {
@@ -945,7 +960,7 @@ class WallpaperChanger(
         if (countChange) settingsRepo.incrementChangeCount()
         if (fileSize > 0L) {
             DataSaverBudget.addBytes(context, fileSize)
-            RunLog.i(context, "wallpaper set id=${slot.id} target=$target size=$fileSize today=${DataSaverBudget.todayBytes(context)}")
+            RunLog.i(context, "壁纸已设置（预下载）：id=${slot.id} 目标=$target 大小=$fileSize 今日流量=${DataSaverBudget.todayBytes(context)}")
         }
         val item = WallpaperItem(
             id = slot.id,
@@ -1020,7 +1035,7 @@ class WallpaperChanger(
             forJump = kept
             RunLog.i(
                 context,
-                "illusion blocked=${illusory.size} kept=${kept.size} used=${usedKeyword ?: ""} id=$wallpaperId"
+                "虚妄过滤：屏蔽 ${illusory.size} 个 / 保留 ${kept.size} 个 · 本次用词=${usedKeyword ?: "无"} · 壁纸id=$wallpaperId"
             )
         }
         if (settings.annihilationModeEnabled) {
@@ -1030,7 +1045,7 @@ class WallpaperChanger(
             forJump = filtered
             if (newEpoch) {
                 settingsRepo.setAnnihilationEpoch(settings.annihilationEpoch + 1)
-                RunLog.i(context, "annihilation epoch -> ${settings.annihilationEpoch + 1} (all hit) id=$wallpaperId")
+                RunLog.i(context, "湮灭纪元 +1（全部命中）· 壁纸id=$wallpaperId")
             }
         }
         if (settings.naturalLawEnabled) {
@@ -1040,12 +1055,12 @@ class WallpaperChanger(
         }
         if (forJump.isNotEmpty()) {
             settingsRepo.setJumpKeywords(forJump)
-            RunLog.i(context, "jump list updated size=${forJump.size} id=$wallpaperId sample=${forJump.take(5)}")
+            RunLog.i(context, "跃迁列表已更新：${forJump.size} 个词 · 壁纸id=$wallpaperId · 示例=${forJump.take(5)}")
         } else {
             // forJump 为空：不覆盖旧跃迁列表，但记日志便于排查
-            RunLog.i(
+            RunLog.w(
                 context,
-                "jump list NOT updated (empty after filter) tags=${tags.size} cleaned=${cleaned.size} id=$wallpaperId"
+                "跃迁列表未更新（过滤后为空）：原始标签 ${tags.size} 个 / 清洗后 ${cleaned.size} 个 · 壁纸id=$wallpaperId"
             )
         }
     }
@@ -1103,7 +1118,7 @@ class WallpaperChanger(
         replacementIndices.forEachIndexed { i, index ->
             result[index] = recommended[i]
         }
-        RunLog.i(context, "natural law replaced=$count original=${original.size}")
+        RunLog.i(context, "自然法则：替换 $count 个 / 原列表 ${original.size} 个")
         val retained = original.filterIndexed { index, _ -> index !in replacementIndices }
         return NaturalLawResult(result, retained, recommended.take(count))
     }

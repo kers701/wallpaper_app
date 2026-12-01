@@ -7,6 +7,7 @@ import com.kers.killove.jhsy.util.AnnihilationStore
 import com.kers.killove.jhsy.util.IllusionStore
 import com.kers.killove.jhsy.util.KeywordZhCacheStore
 import com.kers.killove.jhsy.util.ProcessBridgePrefs
+import com.kers.killove.jhsy.util.RunLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,7 +45,9 @@ object KeywordTranslationRefresher {
                 .filter { it.isNotEmpty() }
                 .distinct()
             val need = words.filter { !cache.containsKey(it) }
+            if (words.isNotEmpty()) RunLog.d(context, "关键词翻译检查：共 ${words.size} 词，待翻译 ${need.size} 词")
             if (need.isNotEmpty()) {
+                RunLog.i(context, "关键词翻译开始：待翻译 ${need.size} 词（周期 $cycleId）")
                 val got = KeywordTranslator().translateList(need, settings)
                 for ((k, v) in got) {
                     val kk = k.trim()
@@ -57,6 +60,7 @@ object KeywordTranslationRefresher {
                     KeywordZhCacheStore.load(context).cycleId.takeIf { it > 0L } ?: System.currentTimeMillis()
                 }
                 KeywordZhCacheStore.save(context, id, cache)
+                RunLog.i(context, "关键词翻译完成：成功 ${got.size} / 待译 ${need.size}，未译 ${need.size - got.size}")
             }
             cache
         }

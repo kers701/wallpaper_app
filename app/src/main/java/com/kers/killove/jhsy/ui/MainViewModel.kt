@@ -262,6 +262,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         jumpTranslateDebounceJob?.cancel()
         val delay = delayMs ?: if (jumpTranslateFirstRun) 800L else 5_000L
         jumpTranslateFirstRun = false
+        RunLog.d(getApplication(), "关键词翻译已排队：${delay / 1000} 秒后执行（等待列表稳定）")
         jumpTranslateDebounceJob = viewModelScope.launch {
             kotlinx.coroutines.delay(delay)
             runCatching { refreshJumpTranslation(settings.value) }
@@ -284,6 +285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val anniWords = withContext(Dispatchers.IO) { AnnihilationStore.lastRoundBlocked(ctx) }
         val illuWords = withContext(Dispatchers.IO) { com.kers.killove.jhsy.util.IllusionStore.lastRoundIllusory(ctx) }
 
+        RunLog.d(getApplication(), "关键词翻译刷新：跃迁 ${jumpWords.size} 词 / 湮灭 ${anniWords.size} / 虚妄 ${illuWords.size}")
         // 统一用刷新器：缓存按周期管理，缺失词条交给 :translate 子进程翻译
         val cache = withContext(Dispatchers.IO) {
             com.kers.killove.jhsy.data.translate.KeywordTranslationRefresher.refresh(ctx, s)
@@ -488,7 +490,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ProxyHttp.setSuperRunning(false)
                 ProxyHttp.applySettings(getApplication(), final)
             }
-            RunLog.i(getApplication(), "settings saved enabled=${normalized.enabled} interval=${normalized.intervalMinutes} dataSaver=${normalized.dataSaverEnabled}")
+            RunLog.i(getApplication(), "设置已保存：自动更换=${if (normalized.enabled) "开" else "关"} 间隔=${normalized.intervalMinutes}分钟 省流量=${if (normalized.dataSaverEnabled) "开" else "关"}")
             applySchedule(normalized)
             GitSyncWorker.schedule(getApplication(), normalized.gitUploadIntervalMinutes)
             if (normalized.fitMode != oldFit) {
@@ -862,7 +864,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshServiceStatus()
             }
             setStatus(if (enabled) "已开启自动更换" else "已停止", popup = true)
-            RunLog.i(getApplication(), "enabled=$enabled")
+            RunLog.i(getApplication(), "自动更换开关：${if (enabled) "开启" else "关闭"}")
         }
     }
 
@@ -1026,6 +1028,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _busy.value = true
             setStatus("正在上传 ${uris.size} 张壁纸…", popup = false)
+            RunLog.i(app, "开始导入本地壁纸：${uris.size} 张 → ${target.absolutePath}")
             val result = withContext(Dispatchers.IO) {
                 com.kers.killove.jhsy.data.local.LocalWallpaperImporter.import(app, target, treeUri, uris)
             }
@@ -1033,9 +1036,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             result.fold(
                 onSuccess = { n ->
                     _localFallbackRevision.value++
+                    RunLog.i(app, "导入本地壁纸成功：$n 张 → ${target.absolutePath}")
                     setStatus("已上传 $n 张壁纸到 ${target.absolutePath}", popup = true)
                 },
                 onFailure = { e ->
+                    RunLog.e(app, "导入本地壁纸失败：${e.message}")
                     setStatus("上传失败：${e.message}", popup = true)
                 }
             )
@@ -1313,11 +1318,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = true
             try {
                 val s = settings.value
+                RunLog.i(getApplication(), "云同步上传开始")
                 val r = withContext(Dispatchers.IO) { GitSync.upload(getApplication(), s) }
                 if (r.isSuccess) {
                     settingsRepo.save(s.copy(gitLastUploadAt = System.currentTimeMillis()))
+                    RunLog.i(getApplication(), "云同步上传成功：${r.getOrNull() ?: ""}")
                     setStatus(r.getOrNull() ?: "上传成功", popup = false)
                 } else {
+                    RunLog.e(getApplication(), "云同步上传失败：${r.exceptionOrNull()?.message}")
                     setStatus("上传失败：${r.exceptionOrNull()?.message}", popup = false)
                 }
             } finally {
@@ -1331,11 +1339,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = true
             try {
                 val s = settings.value
+                RunLog.i(getApplication(), "云同步拉取开始")
                 val r = withContext(Dispatchers.IO) { GitSync.download(s) }
                 if (r.isFailure) {
+                    RunLog.e(getApplication(), "云同步拉取失败：${r.exceptionOrNull()?.message}")
                     setStatus("拉取失败：${r.exceptionOrNull()?.message}", popup = false)
                     return@launch
                 }
+                RunLog.i(getApplication(), "云同步拉取成功：${r.getOrNull()?.length ?: 0} 字节")
                 val json = r.getOrNull().orEmpty()
                 val restored = ConfigBackup.fromJson(json, s)
                 // 保留本机 Git 凭证与 PIN、运行时状态
