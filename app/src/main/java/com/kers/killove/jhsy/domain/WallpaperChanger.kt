@@ -676,12 +676,6 @@ class WallpaperChanger(
             )
         )
         CurrentWallpaperTagStore.save(context, targetSuffix, tag)
-        runCatching {
-            com.kers.killove.jhsy.util.LeapKeywordSelector.addWords(
-                context,
-                item.tags + listOfNotNull(usedKeyword?.takeIf { it.isNotBlank() })
-            )
-        }
         applyRetentionPolicy(settings)
 
         if (settings.categoryMode == CategoryMode.Rotate) {
@@ -983,12 +977,6 @@ class WallpaperChanger(
             )
         )
         CurrentWallpaperTagStore.save(context, targetSuffix, tag)
-        runCatching {
-            com.kers.killove.jhsy.util.LeapKeywordSelector.addWords(
-                context,
-                listOfNotNull(slot.keyword.takeIf { it.isNotBlank() })
-            )
-        }
         applyRetentionPolicy(settings)
         if (advanceKeyword && settings.useKeywords && settings.activeKeywords().isNotEmpty()) {
             advanceKeywordIndex(settings, steps = 1)
