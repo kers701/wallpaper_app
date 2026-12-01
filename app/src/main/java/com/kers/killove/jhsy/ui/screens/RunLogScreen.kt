@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kers.killove.jhsy.ui.LocalUiTextColor
 import com.kers.killove.jhsy.util.RunLog
 import kotlinx.coroutines.delay
@@ -38,14 +37,16 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 运行日志查看页：显示 filesDir/run.log 的尾部内容，每 3 秒自动刷新。
- * 支持实时切换日志等级、开关记录、清空、导出为文件。
+ * 运行日志查看页：
+ * - 每条日志一张独立玻璃卡片，跟随全局卡片风格/透明度/文字色
+ * - 倒序显示（最新在最上面）
+ * - 显示内容跟随所选等级（选警告只显示警告+错误）
+ * - 可实时切换等级/开关记录/清空/导出
  */
 @Composable
 fun RunLogScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val textColor = LocalUiTextColor.current
-    var tick by remember { mutableIntStateOf(0) }
     var lines by remember { mutableStateOf(RunLog.tailLines(context)) }
     var level by remember { mutableStateOf(RunLog.level(context)) }
     var enabled by remember { mutableStateOf(RunLog.isLogEnabled(context)) }
@@ -72,7 +73,6 @@ fun RunLogScreen(onBack: () -> Unit) {
 
     fun refresh() {
         lines = RunLog.tailLines(context)
-        tick++
     }
 
     LaunchedEffect(Unit) {
@@ -80,7 +80,6 @@ fun RunLogScreen(onBack: () -> Unit) {
             delay(3000L)
             lines = RunLog.tailLines(context)
             enabled = RunLog.isLogEnabled(context)
-            tick++
         }
     }
 
@@ -103,8 +102,11 @@ fun RunLogScreen(onBack: () -> Unit) {
             color = textColor.copy(alpha = 0.75f)
         )
 
-        // 等级切换 + 记录开关（实时生效）
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(Modifier.weight(1f)) {
                 ThemeOutlinedButton(onClick = { levelMenu = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("日志等级：${level.label} ▾")
@@ -165,19 +167,46 @@ fun RunLogScreen(onBack: () -> Unit) {
         val shown = remember(lines, level) {
             lines.filter { visibleAtLevel(it, level) }.asReversed()
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             if (shown.isEmpty()) {
                 item { Text("暂无日志", color = textColor.copy(alpha = 0.6f)) }
             } else {
                 items(shown) { line ->
-                    Text(
-                        line,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = logLineColor(line)
-                    )
+                    val entry = remember(line) { parseLogLine(line) }
+                    GlassCard {
+                        Column(
+                            Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    entry.time,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = textColor.copy(alpha = 0.7f)
+                                )
+                                if (entry.level.isNotBlank()) {
+                                    Text(
+                                        entry.level,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = levelColor(entry.level)
+                                    )
+                                }
+                            }
+                            Text(
+                                entry.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColor
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -189,13 +218,20 @@ fun RunLogScreen(onBack: () -> Unit) {
     }
 }
 
-/** 日志等级颜色（固定颜色，不跟随全局主题）：调试=青，信息=蓝，警告=黄，错误=红 */
-private fun logLineColor(line: String): Color = when {
-    line.contains("[错误]") -> Color(0xFFE53935)
-    line.contains("[警告]") -> Color(0xFFFFC107)
-    line.contains("[信息]") -> Color(0xFF2196F3)
-    line.contains("[调试]") -> Color(0xFF00BCD4)
-    else -> Color(0xFFB0BEC5)
+/** 解析一行日志：时间 | [级别] 内容 */
+private data class LogEntry(val time: String, val level: String, val message: String)
+
+private fun parseLogLine(line: String): LogEntry {
+    val sep = line.indexOf(" | ")
+    if (sep < 0) return LogEntry("", "", line)
+    val time = line.substring(0, sep)
+    val rest = line.substring(sep + 3)
+    return if (rest.startsWith("[") && rest.contains("] ")) {
+        val close = rest.indexOf("] ")
+        LogEntry(time, rest.substring(1, close), rest.substring(close + 2))
+    } else {
+        LogEntry(time, "", rest)
+    }
 }
 
 /** 行级别：错误=1、警告=2、信息=3、调试=4、元信息=0（清空/裁剪等行始终显示） */
@@ -213,4 +249,13 @@ private fun visibleAtLevel(line: String, level: RunLog.Level): Boolean {
     if (code == 0) return true
     if (level == RunLog.Level.Off) return true
     return code <= level.code
+}
+
+/** 等级固定颜色（不跟随全局主题）：调试=青，信息=蓝，警告=黄，错误=红 */
+private fun levelColor(level: String): Color = when (level) {
+    "错误" -> Color(0xFFE53935)
+    "警告" -> Color(0xFFFFC107)
+    "信息" -> Color(0xFF2196F3)
+    "调试" -> Color(0xFF00BCD4)
+    else -> Color(0xFFB0BEC5)
 }
