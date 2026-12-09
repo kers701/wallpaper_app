@@ -416,7 +416,6 @@ private fun <T> HistoryFilterBox(
     onSelect: (T?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val textColor = LocalUiTextColor.current
     Box(modifier) {
         ThemeOutlinedButton(
             onClick = { expanded = true },
@@ -431,7 +430,7 @@ private fun <T> HistoryFilterBox(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
-                text = { Text("全部", color = textColor) },
+                text = { Text("全部", color = Color.Black) },
                 onClick = {
                     onSelect(null)
                     expanded = false
@@ -443,7 +442,7 @@ private fun <T> HistoryFilterBox(
                     text = {
                         Text(
                             text = textOf(option),
-                            color = if (enabled) textColor else textColor.copy(alpha = 0.35f)
+                            color = if (enabled) Color.Black else Color.Black.copy(alpha = 0.35f)
                         )
                     },
                     enabled = enabled,
